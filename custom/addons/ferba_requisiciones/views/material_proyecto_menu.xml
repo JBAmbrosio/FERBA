@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ferba_material_proyecto_action" model="ir.actions.client">
+        <field name="name">Material por proyecto</field>
+        <field name="tag">ferba_material_proyecto</field>
+    </record>
+
+    <menuitem id="menu_ferba_material_root"
+              name="Material por proyecto"
+              web_icon="ferba_requisiciones,static/description/icon.png"
+              action="ferba_material_proyecto_action"
+              groups="base.group_user"
+              sequence="5"/>
+</odoo>
