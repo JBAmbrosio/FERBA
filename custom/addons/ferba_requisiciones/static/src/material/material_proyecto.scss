@@ -13,8 +13,8 @@
     --mp-shadow: 0 1px 2px rgba(17, 24, 39, .05), 0 6px 20px rgba(17, 24, 39, .06);
     --mp-ease: cubic-bezier(0.23, 1, 0.32, 1);
 
-    position: absolute;
-    inset: 0;
+    height: 100%;
+    width: 100%;
     overflow-y: auto;
     background: var(--mp-bg);
     color: var(--mp-ink);
@@ -79,7 +79,7 @@
     // ------------------------------------------------------------- inicio
     .mp-hero {
         display: flex; align-items: center; gap: 16px; margin: 6px 0 22px;
-        h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; }
+        h1 { font-size: 26px; font-weight: 700; letter-spacing: -.02em; line-height: 1.15; }
         p { color: var(--mp-muted); margin-top: 3px; }
     }
     .mp-hero-chip {
@@ -129,7 +129,7 @@
     }
     @media (hover: hover) and (pointer: fine) { .mp-volver:hover { background: #e9ebef; color: var(--mp-ink); } }
 
-    .mp-cab { margin-bottom: 18px; h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; } }
+    .mp-cab { margin-bottom: 18px; h1 { font-size: 24px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; } }
     .mp-meta {
         display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; color: var(--mp-muted); font-size: 14px;
         i { margin-right: 4px; }
@@ -144,7 +144,7 @@
         display: flex; flex-direction: column; gap: 2px; padding: 16px 18px 18px;
         background: var(--mp-card); border-radius: 14px; box-shadow: var(--mp-shadow);
     }
-    .mp-kpi-num { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .mp-kpi-num { font-size: 30px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
     .mp-kpi-lbl { font-weight: 600; font-size: 14px; }
     .mp-kpi-sub { color: var(--mp-muted); font-size: 13px; }
     .mp-kpi .mp-bar { margin-top: 10px; }
@@ -261,7 +261,7 @@
         header {
             display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 14px;
             > div { flex: 1; min-width: 0; }
-            h2 { font-size: 20px; font-weight: 800; letter-spacing: -.01em; }
+            h2 { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
             p { color: var(--mp-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; i { color: var(--mp-brand); } }
         }
         footer { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 20px 18px; border-top: 1px solid var(--mp-line); }

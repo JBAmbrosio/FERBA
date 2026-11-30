@@ -55,6 +55,9 @@ export class MaterialProyecto extends Component {
         const x = Number(v || 0);
         return Number.isInteger(x) ? x.toLocaleString("es-MX") : x.toLocaleString("es-MX", { maximumFractionDigits: 2 });
     }
+    pl(cant, uno, varios) {
+        return `${this.n(cant)} ${Number(cant) === 1 ? uno : varios}`;
+    }
     pct(parte, total) {
         if (!total) return 0;
         return Math.max(0, Math.min(1, parte / total));
@@ -198,7 +201,7 @@ export class MaterialProyecto extends Component {
                 m.lineas.map((l) => ({ product_id: l.product_id, cantidad: l.cantidad, nota: l.nota })),
             ]);
             this.state.modal = null;
-            this.notification.add(`Requisición guardada con ${r.renglones} pieza(s). Queda por enviar a compras.`, { type: "success" });
+            this.notification.add(`Requisición guardada con ${this.pl(r.renglones, 'pieza', 'piezas')}. Queda por enviar a compras.`, { type: "success" });
             await this.refrescar();
         } catch (e) { this._err(e); }
         this.state.enviando = false;
@@ -214,7 +217,7 @@ export class MaterialProyecto extends Component {
         try {
             const r = await this.orm.call(MODEL, "enviar_a_compras", [this.state.d.proyecto.id]);
             this.state.modal = null;
-            this.notification.add(`Listo: ${r.requisiciones} requisición(es) sumadas en la solicitud ${r.folio}, ${r.productos} producto(s).`, { type: "success" });
+            this.notification.add(`Listo: ${this.pl(r.requisiciones, 'requisición sumada', 'requisiciones sumadas')} en la solicitud ${r.folio}, ${this.pl(r.productos, 'producto', 'productos')}.`, { type: "success" });
             await this.refrescar();
             this.state.pestana = "documentos";
         } catch (e) { this._err(e); }
@@ -247,7 +250,7 @@ export class MaterialProyecto extends Component {
                 m.lineas.filter((l) => l.cantidad > 0).map((l) => ({ product_id: l.product_id, cantidad: l.cantidad })),
             ]);
             this.state.modal = null;
-            this.notification.add(`Entrega ${r.folio} registrada: ${r.renglones} pieza(s) salieron del almacén.`, { type: "success" });
+            this.notification.add(`Entrega ${r.folio} registrada: ${this.pl(r.renglones, 'producto salió', 'productos salieron')} del almacén.`, { type: "success" });
             await this.refrescar();
         } catch (e) { this._err(e); }
         this.state.enviando = false;

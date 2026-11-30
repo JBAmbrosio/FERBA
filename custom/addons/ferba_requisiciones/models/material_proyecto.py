@@ -146,7 +146,7 @@ class MaterialProyecto(models.AbstractModel):
             pid = r.x_studio_proyecto.id
             cuenta[pid] += 1
             ultimo.setdefault(pid, r.create_date)
-            if r[F_RFQ_ESTADO] == '0':
+            if r[F_RFQ_ESTADO] == '0' and r.x_componentes:
                 por_enviar[pid] += 1
         ids = list(cuenta.keys())
         if busqueda:
@@ -234,7 +234,7 @@ class MaterialProyecto(models.AbstractModel):
                 blo['requisiciones'] += 1
                 if r[F_RFQ_ESTADO] == '0':
                     blo['por_enviar'] += 1
-            if r[F_RFQ_ESTADO] == '0' and lineas:
+            if r[F_RFQ_ESTADO] == '0' and lineas and (vistas - {0}):
                 por_enviar_ids.append(r.id)
             if len(docs_rfq) < 80:
                 docs_rfq.append({
@@ -327,12 +327,15 @@ class MaterialProyecto(models.AbstractModel):
                 m['por_entregar'] = max(0, m['pedido'] - m['entregado'])
             blo['materiales'] = list(blo.pop('mat').values())
         tot = {'pedido': 0, 'comprado': 0, 'recibido': 0, 'en_almacen': 0, 'entregado': 0}
+        prods = {'pedido': 0, 'comprado': 0, 'recibido': 0, 'entregado': 0}
         filas = []
         for m in material.values():
             m['por_comprar'] = max(0, m['pedido'] - m['comprado'])
             m['por_entregar'] = max(0, m['recibido'] - m['entregado'])
             for k in tot:
                 tot[k] += m[k]
+            for k in prods:
+                prods[k] += 1 if m[k] > 0 else 0
             filas.append(m)
         filas.sort(key=lambda m: (m['categoria'], m['nombre']))
 
@@ -349,6 +352,7 @@ class MaterialProyecto(models.AbstractModel):
             'hay_maquinas': bool(subs),
             'material': filas,
             'totales': tot,
+            'productos': prods,
             'por_enviar': len(por_enviar_ids),
             'cotizaciones': cotizaciones,
             'docs': {'requisiciones': docs_rfq, 'solicitudes': docs_sol, 'compras': docs_req,
@@ -417,6 +421,8 @@ class MaterialProyecto(models.AbstractModel):
         self._check()
         rfqs = self.env[RFQ].sudo().search([
             ('x_studio_proyecto', '=', int(proyecto_id)), (F_RFQ_ESTADO, '=', '0')])
+        # Solo lo pedido para una máquina; lo demás sigue su camino de siempre.
+        rfqs = rfqs.filtered(lambda r: r.x_componentes or any(l.x_componente for l in r.x_studio_rfq))
         return self._consolidar(rfqs)
 
     @api.model
