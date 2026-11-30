@@ -201,7 +201,7 @@ export class MaterialProyecto extends Component {
                 m.lineas.map((l) => ({ product_id: l.product_id, cantidad: l.cantidad, nota: l.nota })),
             ]);
             this.state.modal = null;
-            this.notification.add(`Requisición guardada con ${this.pl(r.renglones, 'pieza', 'piezas')}. Queda por enviar a compras.`, { type: "success" });
+            this.notification.add(`Requisición guardada con ${this.pl(r.renglones, 'producto', 'productos')}. Queda por enviar a compras.`, { type: "success" });
             await this.refrescar();
         } catch (e) { this._err(e); }
         this.state.enviando = false;
@@ -226,14 +226,18 @@ export class MaterialProyecto extends Component {
 
     // ----------------------------------------------------- entregar a taller
     abrirEntregar(maq) {
+        // Solo se entrega lo que se pidió para esta máquina y todavía falta:
+        // el tope es lo pendiente, o lo que haya en almacén si es menos.
         const lineas = maq.materiales
-            .filter((x) => x.en_almacen > 0)
-            .map((x) => ({
-                product_id: x.id, nombre: x.nombre, clave: x.clave, unidad: x.unidad,
-                pedido: x.pedido, entregado: x.entregado, hay: x.en_almacen,
-                tope: x.en_almacen,
-                cantidad: Math.max(0, Math.min(x.en_almacen, x.pedido - x.entregado)),
-            }));
+            .filter((x) => x.en_almacen > 0 && x.pedido - x.entregado > 0)
+            .map((x) => {
+                const tope = Math.min(x.en_almacen, x.pedido - x.entregado);
+                return {
+                    product_id: x.id, nombre: x.nombre, clave: x.clave, unidad: x.unidad,
+                    pedido: x.pedido, entregado: x.entregado, hay: x.en_almacen,
+                    tope, cantidad: tope,
+                };
+            });
         this.state.modal = { tipo: "entregar", maq, lineas, recibe: "" };
     }
     get totalEntrega() {

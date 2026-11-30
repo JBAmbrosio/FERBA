@@ -283,7 +283,7 @@
                     <label><span>¿Quién recibe en taller?</span><input type="text" placeholder="Nombre de quien se lleva el material" t-model="state.modal.recibe"/></label>
                 </div>
             </t>
-            <div t-else="" class="mp-vacio mp-vacio-chico"><i class="fa fa-archive"/><span>No hay piezas de esta máquina en el almacén del proyecto.</span></div>
+            <div t-else="" class="mp-vacio mp-vacio-chico"><i class="fa fa-archive"/><span>No hay nada por entregar: lo pedido para esta máquina ya se entregó o todavía no llega al almacén.</span></div>
         </div>
         <footer>
             <button class="mp-btn" t-on-click="() => this.cerrarModal()">Cancelar</button>

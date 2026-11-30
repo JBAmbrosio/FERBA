@@ -201,7 +201,10 @@
     .mp-maq-sub { color: var(--mp-muted); font-size: 13.5px; }
     .mp-maq-avance { display: flex; align-items: center; gap: 10px; margin-top: 6px; .mp-bar { flex: 0 1 180px; } }
     .mp-maq-nums { font-size: 13px; color: var(--mp-muted); font-variant-numeric: tabular-nums; b { color: var(--mp-ink); } }
-    .mp-maq-flecha { color: #9ca3af; font-size: 20px; transition: transform 200ms var(--mp-ease); }
+    .mp-maq-flecha {
+        width: 24px; height: 24px; flex: none; display: grid; place-items: center;
+        color: #9ca3af; font-size: 20px; transition: transform 200ms var(--mp-ease);
+    }
     .mp-maq.abierta .mp-maq-flecha { transform: rotate(180deg); }
     .mp-maq-acc { display: flex; gap: 8px; flex: none; }
     .mp-maq-cuerpo { border-top: 1px solid var(--mp-line); animation: mp-in 180ms var(--mp-ease) both; max-height: 460px; overflow: auto; }

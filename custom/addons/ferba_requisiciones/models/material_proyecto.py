@@ -548,12 +548,26 @@ class MaterialProyecto(models.AbstractModel):
         origen = wh.lot_stock_id
         P = env['product.product'].sudo()
         Q = env['stock.quant'].sudo()
-        movs, faltan = [], []
+        # Lo pedido y lo ya entregado para esta máquina: no se entrega de más.
+        pedido, entregado = defaultdict(float), defaultdict(float)
+        if sub:
+            for rl in env[RFQ_LINE].sudo().search([
+                    ('x_rfq_id.x_studio_proyecto', '=', proyecto.id), ('x_componente', '=', sub.id)]):
+                pedido[rl[F_RFQ_PROD].id] += rl.x_studio_cantidad or 0
+            for mv in env['stock.move'].sudo().search([
+                    ('state', '=', 'done'), ('ferba_subpartida_id', '=', sub.id),
+                    ('location_id', 'child_of', origen.id)]):
+                entregado[mv.product_id.id] += mv.quantity
+        movs, faltan, de_mas = [], [], []
         for l in (lineas or []):
             cant = float(l.get('cantidad') or 0)
             if cant <= 0 or not l.get('product_id'):
                 continue
             p = P.browse(int(l['product_id']))
+            if sub and cant > pedido[p.id] - entregado[p.id] + 1e-6:
+                de_mas.append('%s: pediste entregar %s y solo faltan %s' % (
+                    p.display_name, self._num(cant), self._num(max(0, pedido[p.id] - entregado[p.id]))))
+                continue
             hay = sum(Q.search([('product_id', '=', p.id), ('location_id', 'child_of', origen.id)]).mapped('quantity'))
             if cant > hay + 1e-6:
                 faltan.append('%s: pides %s y hay %s' % (p.display_name, self._num(cant), self._num(hay)))
@@ -563,6 +577,9 @@ class MaterialProyecto(models.AbstractModel):
                 'location_id': origen.id, 'location_dest_id': destino.id,
                 'ferba_subpartida_id': sub.id if sub else False,
             }))
+        if de_mas:
+            raise UserError("Eso es más de lo pedido para esta máquina:\n- " + "\n- ".join(de_mas)
+                            + "\nSi de verdad se necesita, ingeniería debe pedirlo primero.")
         if faltan:
             raise UserError("No alcanza la existencia en el almacén del proyecto:\n- " + "\n- ".join(faltan))
         if not movs:
