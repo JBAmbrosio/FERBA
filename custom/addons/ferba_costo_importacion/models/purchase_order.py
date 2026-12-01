@@ -157,7 +157,11 @@ class PurchaseOrder(models.Model):
                 'para calcular el costo puesto en almacén.</div>')
 
         dinero = self._ferba_dinero
-        tc = self._ferba_a_pesos(1.0) if self.currency_id != pesos else 0.0
+        tc = 0.0
+        if self.currency_id != pesos:
+            fecha = fields.Date.to_date(self.date_order) or fields.Date.context_today(self)
+            tc = self.env['res.currency']._get_conversion_rate(
+                self.currency_id, pesos, self.company_id, fecha)
 
         # --- resumen
         tarjeta = Markup(

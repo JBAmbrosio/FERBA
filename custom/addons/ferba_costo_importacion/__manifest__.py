@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Costo puesto en almacén',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.0.1',
     'category': 'Inventory/Purchase',
     'summary': 'Liga los gastos de una importación (flete, despacho, impuestos, maniobras) '
                'a la orden del material y calcula el costo final por pieza.',
