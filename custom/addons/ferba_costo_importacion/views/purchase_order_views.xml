@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="purchase_order_form_ferba_costo_importacion" model="ir.ui.view">
+        <field name="name">purchase.order.form.ferba.costo.importacion</field>
+        <field name="model">purchase.order</field>
+        <field name="inherit_id" ref="purchase.purchase_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_ferba_ver_gastos" type="object" class="oe_stat_button"
+                        icon="fa-ship" invisible="ferba_gasto_count == 0">
+                    <field name="ferba_gasto_count" widget="statinfo" string="Gastos de importación"/>
+                </button>
+            </xpath>
+            <xpath expr="//notebook" position="inside">
+                <page string="Costo puesto en almacén" name="ferba_costo_importacion">
+                    <field name="ferba_es_gasto" invisible="1"/>
+                    <div class="mb-3" invisible="ferba_es_gasto or not id">
+                        <button name="action_ferba_agregar_gasto" type="object"
+                                string="Agregar gasto de importación"
+                                class="btn-primary" icon="fa-plus"/>
+                    </div>
+                    <field name="ferba_costeo_html" nolabel="1" readonly="1" colspan="2"/>
+                </page>
+            </xpath>
+        </field>
+    </record>
+</odoo>
