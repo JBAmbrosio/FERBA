@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_warehouse_form_ferba_costo" model="ir.ui.view">
+        <field name="name">stock.warehouse.form.ferba.costo</field>
+        <field name="model">stock.warehouse</field>
+        <field name="inherit_id" ref="stock.view_warehouse"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='code']" position="after">
+                <field name="ferba_cuenta_analitica_id"/>
+                <field name="ferba_costo_al_recibir" invisible="not ferba_cuenta_analitica_id"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_warehouse_tree_ferba_costo" model="ir.ui.view">
+        <field name="name">stock.warehouse.list.ferba.costo</field>
+        <field name="model">stock.warehouse</field>
+        <field name="inherit_id" ref="stock.view_warehouse_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='name']" position="after">
+                <field name="ferba_cuenta_analitica_id" optional="show"/>
+            </xpath>
+        </field>
+    </record>
+
+</odoo>
