@@ -1219,6 +1219,27 @@ class FocoController(http.Controller):
             data.get('partner_id')))
         return error or request.make_json_response(res)
 
+    # ---- notas de las visitas de vuelta en el telefono (29.65.0) ----
+    # Todos ven las de todos; cada quien edita las suyas (queda en bitacora).
+    @http.route('/foco/mobile/notas_visitas', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_notas_visitas(self, **kw):
+        """Historial de visitas de un cliente (`partner_id`) o las notas de
+        todos / del vendedor, con busqueda y paginas."""
+        res, error = self._ventas(lambda dev, data: dev.notas_visitas(
+            partner_id=data.get('partner_id') or None, q=data.get('q') or '',
+            solo_mias=bool(data.get('solo_mias')), con_nota=bool(data.get('con_nota')),
+            limit=data.get('limit') or 60, offset=data.get('offset') or 0))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/editar_nota_visita', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_editar_nota_visita(self, **kw):
+        """El vendedor corrige la nota de una visita suya."""
+        res, error = self._ventas(lambda dev, data: dev.editar_nota_visita(
+            data.get('visita_id'), data.get('nota')))
+        return error or request.make_json_response(res)
+
     @http.route('/foco/mobile/editar_ubicacion', type='http', auth='public',
                 methods=['POST'], csrf=False)
     def mobile_editar_ubicacion(self, **kw):

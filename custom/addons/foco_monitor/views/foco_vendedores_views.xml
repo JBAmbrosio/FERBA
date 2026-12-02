@@ -180,6 +180,7 @@
                         <field name="proxima_fecha"/>
                         <field name="grabacion_consentida"/>
                         <field name="nota" placeholder="Que paso en la visita..."/>
+                        <field name="nota_editada" invisible="not nota_editada"/>
                     </group>
                     <notebook invisible="audio_estado == 'sin_audio'">
                         <page string="Coaching de la IA" name="coaching">
