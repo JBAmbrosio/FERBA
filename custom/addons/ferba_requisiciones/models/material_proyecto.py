@@ -210,13 +210,27 @@ class MaterialProyecto(models.AbstractModel):
             else:
                 lineas[p.id] = dict(self._prod(p), cantidad=l.product_uom_qty)
         proy = self._proyecto_de_venta(so)
-        if not proy and 'x_cotizacin' in self.env[RFQ]._fields:
-            proy = self.env[RFQ].sudo().search(
+        Rfq = self.env[RFQ].sudo()
+        sugerido = False
+        if not proy and 'x_cotizacin' in Rfq._fields:
+            proy = Rfq.search(
                 [('x_cotizacin', '=', so.id), ('x_studio_proyecto', '!=', False)],
                 order='id desc', limit=1).x_studio_proyecto
+            tipo = 'x_studio_tipo_de_orden' in so._fields and so.x_studio_tipo_de_orden
+            if not proy and tipo and tipo != 'Proyecto':
+                # Refacciones y servicios no tienen proyecto propio: se cargan al proyecto que
+                # ya usan las requisiciones de pedidos de ese mismo tipo (hoy, VENTAS REFACCIONES).
+                cuenta = defaultdict(int)
+                for r in Rfq.search([('x_cotizacin.x_studio_tipo_de_orden', '=', tipo),
+                                     ('x_studio_proyecto', '!=', False)], order='id desc', limit=200):
+                    cuenta[r.x_studio_proyecto] += 1
+                if cuenta:
+                    proy = max(cuenta, key=cuenta.get)
+                    sugerido = True
         return {
             'venta': {'id': so.id, 'folio': so.name, 'cliente': so.partner_id.name or ''},
             'proyecto': {'id': proy.id, 'nombre': proy.name or ''} if proy else False,
+            'sugerido': sugerido,
             'lineas': list(lineas.values()),
         }
 

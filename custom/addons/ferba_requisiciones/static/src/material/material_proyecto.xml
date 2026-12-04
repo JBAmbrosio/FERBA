@@ -66,7 +66,7 @@
     <t t-elif="state.pantalla === 'pedir'">
         <t t-set="w" t-value="state.w"/>
         <div class="mp-entra mp-guia">
-            <button class="mp-volver" t-on-click="() => this.atrasPedir()"><i class="fa fa-angle-left"/> <t t-if="w.paso &lt;= w.min or w.paso === 5">Salir</t><t t-else="">Atrás</t></button>
+            <button class="mp-volver" t-on-click="() => this.atrasPedir()"><i class="fa fa-angle-left"/> <t t-if="w.paso &lt;= w.min and w.venta and state.origenVenta">Regresar al pedido <t t-esc="w.venta.folio"/></t><t t-elif="w.paso &lt;= w.min or w.paso === 5">Salir</t><t t-else="">Atrás</t></button>
             <ol t-if="w.paso &lt; 5" class="mp-pasos">
                 <li t-foreach="PASOS" t-as="ps" t-key="ps_index" t-att-class="{'hecho': w.paso > ps_index + 1, 'actual': w.paso === ps_index + 1}">
                     <span><i t-if="w.paso > ps_index + 1" class="fa fa-check"/><t t-else="" t-esc="ps_index + 1"/></span><b t-esc="ps"/>
@@ -84,6 +84,10 @@
 
             <section t-elif="w.paso === 1" class="mp-paso-cuerpo" t-key="'p1'">
                 <h2>¿Para qué proyecto es?</h2>
+                <div t-if="w.venta" class="mp-alerta mp-alerta-info">
+                    <i class="fa fa-info-circle"/>
+                    <span><b>El pedido <t t-esc="w.venta.folio"/> todavía no tiene proyecto ligado.</b> Elige a qué proyecto se carga este material.</span>
+                </div>
                 <label class="mp-buscar">
                     <i class="fa fa-search"/>
                     <input type="text" placeholder="Buscar proyecto o cliente" t-att-value="state.busqueda" t-on-input="alBuscar"/>
@@ -119,6 +123,10 @@
                         <span><span class="mp-pieza" t-esc="p.nombre"/><span t-if="p.clave" class="mp-clave" t-esc="p.clave"/></span>
                         <i class="fa fa-plus"/>
                     </button>
+                </div>
+                <div t-if="w.sugerido and w.proyecto" class="mp-alerta mp-alerta-info">
+                    <i class="fa fa-info-circle"/>
+                    <span>Se carga a <b t-esc="w.proyecto.nombre"/>, como las demás requisiciones de este tipo de pedido. <button class="mp-enlace" t-on-click="() => this.cambiarProyecto()">Cambiar proyecto</button></span>
                 </div>
                 <div t-if="w.borrador and w.lineas.length" class="mp-alerta mp-alerta-info">
                     <i class="fa fa-pencil-square-o"/>
@@ -281,7 +289,7 @@
     <t t-elif="state.d">
         <t t-set="d" t-value="state.d"/>
         <div class="mp-entra">
-            <button class="mp-volver" t-on-click="() => this.cargarProyectos()"><i class="fa fa-angle-left"/> Proyectos</button>
+            <button class="mp-volver" t-on-click="() => this.volverDeProyecto()"><i class="fa fa-angle-left"/> <t t-if="state.origenVenta">Regresar al pedido<t t-if="d.venta"> <t t-esc="d.venta.folio"/></t></t><t t-else="">Proyectos</t></button>
 
             <header class="mp-cab">
                 <div class="mp-cab-txt">

@@ -46,6 +46,8 @@ export class MaterialProyecto extends Component {
         this._t = null;
         onWillStart(async () => {
             const ctx = this._origen((this.props.action && this.props.action.context) || {});
+            // Si se abrió desde un pedido de venta, «atrás» regresa a ese pedido.
+            this.state.origenVenta = ctx.active_model === "sale.order" ? ctx.active_id : null;
             let destino = {};
             if (ctx.active_model && ctx.active_id) {
                 try {
@@ -82,6 +84,19 @@ export class MaterialProyecto extends Component {
         const m = ruta.match(/\/odoo\/sales\/(\d+)\/ferba_material_proyecto/);
         if (m) return { active_model: "sale.order", active_id: Number(m[1]), ferba_pedir: false };
         return ctx;
+    }
+
+    volverAlPedido() {
+        const id = this.state.origenVenta;
+        const bc = (this.env.config && this.env.config.breadcrumbs) || [];
+        if (bc.length > 1 && this.env.config.historyBack) return this.env.config.historyBack();
+        return this.action.doAction({
+            type: "ir.actions.act_window", res_model: "sale.order", res_id: id,
+            views: [[false, "form"]], target: "current",
+        });
+    }
+    volverDeProyecto() {
+        return this.state.origenVenta ? this.volverAlPedido() : this.cargarProyectos();
     }
 
     // ------------------------------------------------------------ utilidades
@@ -205,6 +220,8 @@ export class MaterialProyecto extends Component {
         this.state.cargando = false;
         await this.empezarPedir(b.proyecto || null, null, b.venta || null);
         const w = this.state.w;
+        w.sugerido = Boolean(b.sugerido);
+        if (b.proyecto) w.min = w.paso;   // con proyecto ya resuelto, «atrás» regresa al pedido
         if (b.venta && !w.maquinas.length) {
             w.lineas = (b.lineas || []).map((p) => ({
                 product_id: p.id, nombre: p.nombre, clave: p.clave, unidad: p.unidad, cantidad: p.cantidad, nota: "",
@@ -250,6 +267,14 @@ export class MaterialProyecto extends Component {
             w.paso = 2;
         }
     }
+    async cambiarProyecto() {
+        const w = this.state.w;
+        w.sugerido = false;
+        w.proyecto = null;
+        w.paso = 1;
+        w.min = 1;
+        await this.cargarListaProyectos();
+    }
     elegirMaquina(m) {
         this.state.w.maq = { id: m.id, nombre: m.nombre };
         this.state.w.paso = 3;
@@ -259,6 +284,7 @@ export class MaterialProyecto extends Component {
     }
     atrasPedir() {
         const w = this.state.w;
+        if (w.paso <= w.min && w.venta && this.state.origenVenta) return this.volverAlPedido();
         if (w.paso <= w.min || w.paso === 5) return this.salirPedir();
         if (w.paso === 3 && !w.maquinas.length) w.paso = 1;
         else w.paso -= 1;
