@@ -177,6 +177,49 @@ class MaterialProyecto(models.AbstractModel):
             return {'venta_id': so.id}
         return {}
 
+    @api.model
+    def _proyecto_de_venta(self, so):
+        """Proyecto (cuenta analítica) de un pedido de venta, o vacío."""
+        AA = self.env['account.analytic.account'].sudo()
+        MO = self.env['mrp.production'].sudo()
+        mo = MO.search([('origin', '=', so.name), ('state', '!=', 'cancel')], order='id', limit=1)
+        if mo and 'x_centro_de_costo' in mo._fields and mo.x_centro_de_costo:
+            return mo.x_centro_de_costo
+        if 'x_studio_n_proyecto' in so._fields and so.x_studio_n_proyecto:
+            return AA.search([('name', '=', so.x_studio_n_proyecto)], limit=1)
+        return AA.browse()
+
+    @api.model
+    def borrador_de_venta(self, venta_id):
+        """Para «Pedir material» desde un pedido de venta: sus productos como borrador.
+
+        No crea nada. Devuelve los renglones del pedido (sin servicios ni secciones) para
+        que quien pide los revise, y el último proyecto usado en requisiciones de ese pedido.
+        """
+        self._check()
+        so = self.env['sale.order'].sudo().browse(int(venta_id))
+        if not so.exists():
+            return {}
+        lineas = OrderedDict()
+        for l in so.order_line:
+            p = l.product_id
+            if not p or l.display_type or p.type == 'service' or l.product_uom_qty <= 0:
+                continue
+            if p.id in lineas:
+                lineas[p.id]['cantidad'] += l.product_uom_qty
+            else:
+                lineas[p.id] = dict(self._prod(p), cantidad=l.product_uom_qty)
+        proy = self._proyecto_de_venta(so)
+        if not proy and 'x_cotizacin' in self.env[RFQ]._fields:
+            proy = self.env[RFQ].sudo().search(
+                [('x_cotizacin', '=', so.id), ('x_studio_proyecto', '!=', False)],
+                order='id desc', limit=1).x_studio_proyecto
+        return {
+            'venta': {'id': so.id, 'folio': so.name, 'cliente': so.partner_id.name or ''},
+            'proyecto': {'id': proy.id, 'nombre': proy.name or ''} if proy else False,
+            'lineas': list(lineas.values()),
+        }
+
     # ------------------------------------------------------------ proyectos
     @api.model
     def proyectos(self, busqueda=''):
@@ -623,7 +666,8 @@ class MaterialProyecto(models.AbstractModel):
         return [self._prod(p) for p in P.search(dom, limit=12)]
 
     @api.model
-    def pedir_material(self, proyecto_id, subpartida_id, fecha_limite, comentario, lineas, confirmar_fecha=False):
+    def pedir_material(self, proyecto_id, subpartida_id, fecha_limite, comentario, lineas, confirmar_fecha=False,
+                       venta_id=False):
         """Pide material para UNA máquina, en cantidad real.
 
         Cada renglón queda como necesidad (cantidad real, puede ser fracción) y la
@@ -657,7 +701,9 @@ class MaterialProyecto(models.AbstractModel):
                 "La fecha %s ya pasó." % f.strftime('%d/%m/%Y') if f < hoy else
                 "La fecha %s queda a %s días de hoy." % (f.strftime('%d/%m/%Y'), (f - hoy).days))}
         mo = self._mo_de(proyecto)
-        venta = self._venta_de(proyecto, mo)
+        # Si se pidió desde un pedido de venta, la requisición queda ligada a ESE pedido.
+        venta = env['sale.order'].sudo().browse(int(venta_id)).exists() if venta_id else env['sale.order'].browse()
+        venta = venta or self._venta_de(proyecto, mo)
         presupuesto = self._presupuesto_de(proyecto, venta)
         sub = env['stock.move'].sudo().browse(int(subpartida_id)) if subpartida_id else env['stock.move'].browse()
         if sub and sub.raw_material_production_id != mo:

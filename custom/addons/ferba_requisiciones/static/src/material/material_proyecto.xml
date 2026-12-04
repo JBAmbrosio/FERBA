@@ -76,6 +76,10 @@
                 Material para <b t-esc="w.proyecto.nombre"/><t t-if="w.maq and w.paso > 2"> › <b t-esc="w.maq.nombre"/></t>
             </p>
 
+            <p t-if="w.venta and w.paso &lt; 5" class="mp-frase mp-frase-venta">
+                <i class="fa fa-file-text-o"/> Pedido de venta <b t-esc="w.venta.folio"/><t t-if="w.venta.cliente"> · <t t-esc="w.venta.cliente"/></t>
+            </p>
+
             <div t-if="w.cargando" class="mp-centro mp-centro-chico"><div class="mp-spinner"/></div>
 
             <section t-elif="w.paso === 1" class="mp-paso-cuerpo" t-key="'p1'">
@@ -115,6 +119,10 @@
                         <span><span class="mp-pieza" t-esc="p.nombre"/><span t-if="p.clave" class="mp-clave" t-esc="p.clave"/></span>
                         <i class="fa fa-plus"/>
                     </button>
+                </div>
+                <div t-if="w.borrador and w.lineas.length" class="mp-alerta mp-alerta-info">
+                    <i class="fa fa-pencil-square-o"/>
+                    <span><b>Borrador con los productos del pedido.</b> Revisa cantidades, quita lo que no haga falta pedir y agrega lo que falte. No se envía nada hasta el último paso.</span>
                 </div>
                 <div t-if="w.lineas.length" class="mp-lineas">
                     <div t-foreach="w.lineas" t-as="l" t-key="l.product_id" class="mp-linea">

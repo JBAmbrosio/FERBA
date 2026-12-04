@@ -402,6 +402,8 @@
         display: flex; align-items: baseline; gap: 10px; margin-top: 12px; padding: 12px 14px;
         background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; color: #991b1b; font-size: 14px;
     }
+    .mp-alerta-info { margin: 0 0 12px; background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; }
+    .mp-frase-venta { margin-top: -6px; i { color: var(--mp-brand); } }
     .mp-parcial-txt { margin-bottom: 12px; i { color: var(--mp-brand); } }
 
     // ------------------------------------------------------ inicio: acciones

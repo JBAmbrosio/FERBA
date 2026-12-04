@@ -52,7 +52,9 @@ export class MaterialProyecto extends Component {
                     destino = await this.orm.call(MODEL, "resolver", [ctx.active_model, ctx.active_id]);
                 } catch (e) { this._err(e); }
             }
-            if (destino.proyecto_id || destino.venta_id) {
+            if (ctx.ferba_pedir && ctx.active_model === "sale.order" && ctx.active_id) {
+                await this.pedirDesdeVenta(ctx.active_id);
+            } else if (destino.proyecto_id || destino.venta_id) {
                 await this.abrir(destino.proyecto_id || null, destino.venta_id || null);
             } else {
                 await this.cargarProyectos();
@@ -171,8 +173,33 @@ export class MaterialProyecto extends Component {
         const dos = (x) => String(x).padStart(2, "0");
         return `${f.getFullYear()}-${dos(f.getMonth() + 1)}-${dos(f.getDate())}`;
     }
-    async empezarPedir(proyecto, maq) {
+    // Desde el pedido de venta: mismo asistente, ligado al pedido. Si el pedido no es de un
+    // proyecto con máquinas (refacciones), sus productos entran como borrador para revisar.
+    async pedirDesdeVenta(ventaId) {
+        let b = {};
+        try {
+            b = await this.orm.call(MODEL, "borrador_de_venta", [ventaId]);
+        } catch (e) { this._err(e); }
+        this.state.cargando = false;
+        await this.empezarPedir(b.proyecto || null, null, b.venta || null);
+        const w = this.state.w;
+        if (b.venta && !w.maquinas.length) {
+            w.lineas = (b.lineas || []).map((p) => ({
+                product_id: p.id, nombre: p.nombre, clave: p.clave, unidad: p.unidad, cantidad: p.cantidad, nota: "",
+                largo: p.largo, largo_unidad: p.largo_unidad, porMedida: false, medida: 0, medida_unidad: "cm",
+            }));
+            w.borrador = w.lineas.length;
+        }
+        if (!b.proyecto) await this.cargarListaProyectos();
+    }
+    async cargarListaProyectos() {
+        try {
+            this.state.proyectos = await this.orm.call(MODEL, "proyectos", [this.state.busqueda]);
+        } catch (e) { this._err(e); }
+    }
+    async empezarPedir(proyecto, maq, venta) {
         this.state.w = {
+            venta: venta || null, borrador: 0,
             paso: 1, min: 1, proyecto: null, maquinas: [], maq: null, cargando: false,
             texto: "", resultados: [], lineas: [], buscando: false,
             chip: 7, fecha: this.enDias(7), comentario: "", avisoFecha: "", hecho: null,
@@ -228,7 +255,7 @@ export class MaterialProyecto extends Component {
     }
     otraMaquina() {
         const w = this.state.w;
-        Object.assign(w, { paso: w.maquinas.length ? 2 : 3, min: 1, lineas: [], texto: "", resultados: [], comentario: "", avisoFecha: "", hecho: null });
+        Object.assign(w, { borrador: 0, paso: w.maquinas.length ? 2 : 3, min: 1, lineas: [], texto: "", resultados: [], comentario: "", avisoFecha: "", hecho: null });
     }
     elegirFecha(dias) {
         const w = this.state.w;
@@ -312,6 +339,7 @@ export class MaterialProyecto extends Component {
                     medida: l.porMedida ? l.medida : 0, medida_unidad: l.porMedida ? l.medida_unidad : "",
                 })),
                 Boolean(m.avisoFecha),
+                m.venta ? m.venta.id : false,
             ]);
             if (!r.ok && r.aviso_fecha) {
                 // Fecha fuera de lo normal: se pide confirmarla antes de guardar.
