@@ -45,7 +45,7 @@ export class MaterialProyecto extends Component {
         });
         this._t = null;
         onWillStart(async () => {
-            const ctx = (this.props.action && this.props.action.context) || {};
+            const ctx = this._origen((this.props.action && this.props.action.context) || {});
             let destino = {};
             if (ctx.active_model && ctx.active_id) {
                 try {
@@ -60,6 +60,28 @@ export class MaterialProyecto extends Component {
                 await this.cargarProyectos();
             }
         });
+    }
+
+    // Desde dónde se abrió (pedido de venta, requisición...). Al recargar la página Odoo ya no
+    // manda ese contexto, así que se guarda por dirección y, si no, se lee de la dirección misma.
+    _origen(ctx) {
+        const ruta = window.location.pathname;
+        const llave = "ferba_mp:" + ruta;
+        if (ctx.active_model && ctx.active_id) {
+            const o = { active_model: ctx.active_model, active_id: ctx.active_id, ferba_pedir: Boolean(ctx.ferba_pedir) };
+            // La dirección cambia justo después de abrir: se guarda también con la nueva.
+            setTimeout(() => {
+                try { sessionStorage.setItem("ferba_mp:" + window.location.pathname, JSON.stringify(o)); } catch (e) { /* sin almacenamiento */ }
+            }, 1500);
+            return o;
+        }
+        try {
+            const g = JSON.parse(sessionStorage.getItem(llave) || "null");
+            if (g && g.active_id) return g;
+        } catch (e) { /* sin almacenamiento */ }
+        const m = ruta.match(/\/odoo\/sales\/(\d+)\/ferba_material_proyecto/);
+        if (m) return { active_model: "sale.order", active_id: Number(m[1]), ferba_pedir: false };
+        return ctx;
     }
 
     // ------------------------------------------------------------ utilidades
