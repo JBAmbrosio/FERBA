@@ -33,7 +33,7 @@ F_PO_REQ = 'x_studio_many2one_field_6NXEy'
 
 NEC = 'ferba.material.necesidad'
 ENVIO = 'ferba.material.envio'
-DIAS_FECHA_RARA = 60
+DIAS_FECHA_RARA = 30
 
 ESTADO_RFQ = {'0': 'En almacén', '1': 'Enviada', '2': 'Consolidada'}
 ESTADO_SOL = {'0': 'En almacén', '2': 'Consolidada', '1': 'Enviada a compras'}
