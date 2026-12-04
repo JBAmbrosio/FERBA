@@ -7,6 +7,8 @@ import { useService } from "@web/core/utils/hooks";
 const MODEL = "ferba.material.proyecto";
 const METROS = { m: 1, cm: 0.01, mm: 0.001, in: 0.0254, ft: 0.3048 };
 const UNIDADES = [["cm", "cm"], ["m", "m"], ["mm", "mm"], ["in", "pulg"], ["ft", "pies"]];
+const PASOS = ["Proyecto", "Máquina", "Material", "Fecha"];
+const FECHAS = [[0, "Hoy"], [1, "Mañana"], [7, "En una semana"], [15, "En 15 días"]];
 const DOCS = [
     { clave: "requisiciones", titulo: "Requisiciones de ingeniería", modelo: "x_rfq", icono: "fa-pencil-square-o" },
     { clave: "solicitudes", titulo: "Solicitudes en almacén", modelo: "x_solicitudes", icono: "fa-inbox" },
@@ -25,12 +27,17 @@ export class MaterialProyecto extends Component {
         this.action = useService("action");
         this.DOCS = DOCS;
         this.UNIDADES = UNIDADES;
+        this.PASOS = PASOS;
+        this.FECHAS = FECHAS;
         this.state = useState({
             pantalla: "inicio",
             cargando: true,
             proyectos: [],
             busqueda: "",
             d: null,
+            resumen: { por_revisar: 0, por_pasar: 0 },
+            w: null,
+            s: null,
             pestana: "maquinas",
             abierta: null,
             modal: null,
@@ -88,7 +95,12 @@ export class MaterialProyecto extends Component {
         this.state.cargando = true;
         this.state.pantalla = "inicio";
         try {
-            this.state.proyectos = await this.orm.call(MODEL, "proyectos", [this.state.busqueda]);
+            const [proyectos, resumen] = await Promise.all([
+                this.orm.call(MODEL, "proyectos", [this.state.busqueda]),
+                this.orm.call(MODEL, "resumen", []),
+            ]);
+            this.state.proyectos = proyectos;
+            this.state.resumen = resumen;
         } catch (e) { this._err(e); }
         this.state.cargando = false;
     }
@@ -152,16 +164,80 @@ export class MaterialProyecto extends Component {
         });
     }
 
-    // --------------------------------------------------------- pedir material
-    abrirPedir(maq) {
-        const en15 = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
-        this.state.modal = {
-            tipo: "pedir", maq, texto: "", resultados: [], lineas: [],
-            fecha: en15, comentario: "", buscando: false, avisoFecha: "",
+    // ------------------------------------------------- pedir material (guiado)
+    // Una pregunta por pantalla: proyecto, máquina, material y fecha.
+    enDias(n) {
+        const f = new Date(Date.now() + n * 864e5);
+        const dos = (x) => String(x).padStart(2, "0");
+        return `${f.getFullYear()}-${dos(f.getMonth() + 1)}-${dos(f.getDate())}`;
+    }
+    async empezarPedir(proyecto, maq) {
+        this.state.w = {
+            paso: 1, min: 1, proyecto: null, maquinas: [], maq: null, cargando: false,
+            texto: "", resultados: [], lineas: [], buscando: false,
+            chip: 7, fecha: this.enDias(7), comentario: "", avisoFecha: "", hecho: null,
         };
+        this.state.pantalla = "pedir";
+        if (proyecto) await this.elegirProyecto(proyecto, maq);
+    }
+    async elegirProyecto(p, maq) {
+        const w = this.state.w;
+        w.proyecto = { id: p.id, nombre: p.nombre };
+        w.cargando = true;
+        try {
+            const d = this.state.d && this.state.d.proyecto && this.state.d.proyecto.id === p.id
+                ? this.state.d : await this.orm.call(MODEL, "datos", [p.id, false]);
+            w.maquinas = d.maquinas.filter((m) => m.id).map((m) => ({ id: m.id, nombre: m.nombre, clave: m.clave }));
+        } catch (e) { this._err(e); }
+        w.cargando = false;
+        if (maq) {
+            w.maq = { id: maq.id, nombre: maq.nombre };
+            w.paso = 3;
+            w.min = 3;
+        } else if (!w.maquinas.length) {
+            w.maq = { id: 0, nombre: "Proyecto completo" };
+            w.paso = 3;
+        } else {
+            w.paso = 2;
+        }
+    }
+    elegirMaquina(m) {
+        this.state.w.maq = { id: m.id, nombre: m.nombre };
+        this.state.w.paso = 3;
+    }
+    siguientePedir() {
+        this.state.w.paso += 1;
+    }
+    atrasPedir() {
+        const w = this.state.w;
+        if (w.paso <= w.min || w.paso === 5) return this.salirPedir();
+        if (w.paso === 3 && !w.maquinas.length) w.paso = 1;
+        else w.paso -= 1;
+    }
+    async salirPedir() {
+        const w = this.state.w;
+        this.state.w = null;
+        if (this.state.d && w.proyecto && this.state.d.proyecto && this.state.d.proyecto.id === w.proyecto.id) {
+            this.state.pantalla = "proyecto";
+            await this.refrescar();
+        } else if (w.hecho && w.proyecto) {
+            await this.abrir(w.proyecto.id, null);
+        } else {
+            await this.cargarProyectos();
+        }
+    }
+    otraMaquina() {
+        const w = this.state.w;
+        Object.assign(w, { paso: w.maquinas.length ? 2 : 3, min: 1, lineas: [], texto: "", resultados: [], comentario: "", avisoFecha: "", hecho: null });
+    }
+    elegirFecha(dias) {
+        const w = this.state.w;
+        w.chip = dias;
+        w.avisoFecha = "";
+        if (dias !== "otra") w.fecha = this.enDias(dias);
     }
     alBuscarProducto(ev) {
-        const m = this.state.modal;
+        const m = this.state.w;
         m.texto = ev.target.value;
         clearTimeout(this._t);
         if (m.texto.trim().length < 2) { m.resultados = []; return; }
@@ -174,10 +250,10 @@ export class MaterialProyecto extends Component {
         }, 240);
     }
     agregar(p) {
-        const m = this.state.modal;
+        const m = this.state.w;
         const ya = m.lineas.find((l) => l.product_id === p.id);
         if (ya) { ya.cantidad += 1; }
-else {
+        else {
             m.lineas.push({
                 product_id: p.id, nombre: p.nombre, clave: p.clave, unidad: p.unidad, cantidad: 1, nota: "",
                 largo: p.largo, largo_unidad: p.largo_unidad, porMedida: false, medida: 0, medida_unidad: "cm",
@@ -187,7 +263,7 @@ else {
         m.resultados = [];
     }
     quitar(l) {
-        const m = this.state.modal;
+        const m = this.state.w;
         m.lineas = m.lineas.filter((x) => x !== l);
     }
     paso(l, delta, tope) {
@@ -216,22 +292,21 @@ else {
         return (Number(l.medida || 0) * METROS[l.medida_unidad]) / (l.largo * METROS[l.largo_unidad]);
     }
     get pedidoValido() {
-        const m = this.state.modal;
-        return m && m.lineas && m.lineas.length && m.lineas.every((l) => this.fraccion(l) > 0);
+        const m = this.state.w;
+        return m && m.lineas.length && m.lineas.every((l) => this.fraccion(l) > 0);
     }
     alFechaPedido(ev) {
-        const m = this.state.modal;
+        const m = this.state.w;
         m.fecha = ev.target.value;
         m.avisoFecha = "";
     }
     async guardarPedido() {
-        const m = this.state.modal;
-        const d = this.state.d;
+        const m = this.state.w;
         if (this.state.enviando) return;
         this.state.enviando = true;
         try {
             const r = await this.orm.call(MODEL, "pedir_material", [
-                d.proyecto.id, m.maq.id || false, m.fecha, m.comentario,
+                m.proyecto.id, m.maq.id || false, m.fecha, m.comentario,
                 m.lineas.map((l) => ({
                     product_id: l.product_id, cantidad: l.cantidad, nota: l.nota,
                     medida: l.porMedida ? l.medida : 0, medida_unidad: l.porMedida ? l.medida_unidad : "",
@@ -241,14 +316,99 @@ else {
             if (!r.ok && r.aviso_fecha) {
                 // Fecha fuera de lo normal: se pide confirmarla antes de guardar.
                 m.avisoFecha = r.aviso_fecha;
-                this.state.enviando = false;
-                return;
+            } else {
+                m.hecho = r;
+                m.paso = 5;
             }
-            this.state.modal = null;
-            this.notification.add(`Pedido guardado con ${this.pl(r.renglones, 'producto', 'productos')}. Almacén lo revisa en su mesa de surtido.`, { type: "success" });
-            await this.refrescar();
         } catch (e) { this._err(e); }
         this.state.enviando = false;
+    }
+
+    // ----------------------------------------------- surtir (almacén, guiado)
+    // Un renglón a la vez, de todos los proyectos o de uno. Cada respuesta se guarda al tocar.
+    async empezarSurtir(proyectoId) {
+        this.state.cargando = true;
+        this.state.pantalla = "surtir";
+        this.state.s = {
+            proyectoId: proyectoId || false, cola: [], i: 0, tengo: 0, parte: 0, falta: 0,
+            parcial: false, cantidad: 0, porPasar: [],
+        };
+        try {
+            const r = await this.orm.call(MODEL, "cola_almacen", [this.state.s.proyectoId]);
+            this.state.s.cola = r.renglones;
+            this.state.s.porPasar = r.por_pasar;
+        } catch (e) { this._err(e); }
+        this.state.cargando = false;
+    }
+    get actual() {
+        const s = this.state.s;
+        return s && s.cola[s.i];
+    }
+    abrirParte() {
+        this.state.s.parcial = true;
+        this.state.s.cantidad = 0;
+    }
+    cancelarParte() {
+        this.state.s.parcial = false;
+    }
+    alParte(ev) {
+        const s = this.state.s;
+        let v = parseFloat(ev.target.value);
+        if (isNaN(v) || v < 0) v = 0;
+        if (v > this.actual.cantidad) v = this.actual.cantidad;
+        s.cantidad = v;
+    }
+    async responder(tipo) {
+        const s = this.state.s;
+        const r = this.actual;
+        if (!r || this.state.enviando) return;
+        this.state.enviando = true;
+        const almacen = tipo === "tengo" ? r.cantidad : (tipo === "falta" ? 0 : s.cantidad);
+        try {
+            await this.orm.call(MODEL, "decidir", [false, [{ id: r.id, almacen }]]);
+            r.respuesta = tipo;
+            s[tipo] += 1;
+            s.parcial = false;
+            s.i += 1;
+            if (s.i >= s.cola.length) {
+                s.porPasar = (await this.orm.call(MODEL, "cola_almacen", [s.proyectoId])).por_pasar;
+            }
+        } catch (e) { this._err(e); }
+        this.state.enviando = false;
+    }
+    async regresarSurtir() {
+        const s = this.state.s;
+        if (!s.i || this.state.enviando) return;
+        this.state.enviando = true;
+        const r = s.cola[s.i - 1];
+        try {
+            await this.orm.call(MODEL, "decidir", [false, [{ id: r.id, almacen: null }]]);
+            s[r.respuesta] -= 1;
+            s.parcial = false;
+            s.i -= 1;
+        } catch (e) { this._err(e); }
+        this.state.enviando = false;
+    }
+    async pasarDesdeSurtir(pp) {
+        if (this.state.enviando) return;
+        this.state.enviando = true;
+        try {
+            const r = await this.orm.call(MODEL, "pasar_a_compras", [pp.proyecto_id]);
+            pp.enviado = r.folio
+                ? `Solicitud ${r.folio}: ${this.pl(r.piezas, 'pieza completa', 'piezas completas')}`
+                : "Alcanza con el sobrante de lo ya pedido";
+        } catch (e) { this._err(e); }
+        this.state.enviando = false;
+    }
+    async salirSurtir() {
+        const s = this.state.s;
+        this.state.s = null;
+        if (s.proyectoId && this.state.d) {
+            this.state.pantalla = "proyecto";
+            await this.refrescar();
+        } else {
+            await this.cargarProyectos();
+        }
     }
 
     // ------------------------------------------------------ mesa de surtido

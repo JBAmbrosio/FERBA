@@ -455,6 +455,39 @@ class MaterialProyecto(models.AbstractModel):
         return out
 
     @api.model
+    def resumen(self):
+        """Contadores de la pantalla de inicio."""
+        self._check()
+        Nec = self.env[NEC].sudo()
+        return {'por_revisar': Nec.search_count([('estado', '=', 'pendiente')]),
+                'por_pasar': Nec.search_count([('estado', '=', 'por_comprar')])}
+
+    @api.model
+    def cola_almacen(self, proyecto_id=None):
+        """Lo que almacén tiene por revisar, de todos los proyectos o de uno, de lo más urgente a lo menos."""
+        self._check()
+        Nec = self.env[NEC].sudo()
+        filtro = [('proyecto_id', '=', int(proyecto_id))] if proyecto_id else []
+        necs = Nec.search(filtro + [('estado', '=', 'pendiente')], limit=300).sorted(
+            lambda n: (n.fecha_limite or fields.Date.to_date('2999-12-31'), n.id))
+        P = self.env['product.product'].sudo().with_company(self.env.company)
+        existencia = {p.id: p.qty_available for p in P.browse(necs.mapped('product_id').ids)}
+        renglones = [{
+            'id': n.id, 'proyecto_id': n.proyecto_id.id, 'proyecto': n.proyecto_id.name or '',
+            'maquina': n.subpartida_id.product_id.name or 'Proyecto completo',
+            'producto': self._prod(n.product_id), 'existencia': existencia.get(n.product_id.id, 0),
+            'cantidad': n.cantidad, 'medida': self._medida_txt(n), 'nota': n.nota or '',
+            'pide': n.create_uid.name or '',
+            'fecha': fields.Date.to_string(n.fecha_limite) if n.fecha_limite else '',
+        } for n in necs]
+        por = OrderedDict()
+        for n in Nec.search(filtro + [('estado', '=', 'por_comprar')]):
+            d = por.setdefault(n.proyecto_id.id, {'proyecto_id': n.proyecto_id.id,
+                                                  'proyecto': n.proyecto_id.name or '', 'renglones': 0})
+            d['renglones'] += 1
+        return {'renglones': renglones, 'por_pasar': list(por.values())}
+
+    @api.model
     def decidir(self, proyecto_id, decisiones):
         """El almacenista dice, renglón por renglón, cuánto cubre con lo que tiene.
 
@@ -465,7 +498,7 @@ class MaterialProyecto(models.AbstractModel):
         hechas = 0
         for d in (decisiones or []):
             n = Nec.browse(int(d.get('id') or 0))
-            if not n.exists() or n.proyecto_id.id != int(proyecto_id):
+            if not n.exists() or (proyecto_id and n.proyecto_id.id != int(proyecto_id)):
                 continue
             if n.estado == 'en_compras':
                 raise UserError("%s ya se pasó a compras; ya no se puede cambiar aquí." % n.product_id.display_name)
