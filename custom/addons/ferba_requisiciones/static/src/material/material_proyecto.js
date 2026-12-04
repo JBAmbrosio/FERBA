@@ -5,6 +5,8 @@ import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 
 const MODEL = "ferba.material.proyecto";
+const METROS = { m: 1, cm: 0.01, mm: 0.001, in: 0.0254, ft: 0.3048 };
+const UNIDADES = [["cm", "cm"], ["m", "m"], ["mm", "mm"], ["in", "pulg"], ["ft", "pies"]];
 const DOCS = [
     { clave: "requisiciones", titulo: "Requisiciones de ingeniería", modelo: "x_rfq", icono: "fa-pencil-square-o" },
     { clave: "solicitudes", titulo: "Solicitudes en almacén", modelo: "x_solicitudes", icono: "fa-inbox" },
@@ -22,6 +24,7 @@ export class MaterialProyecto extends Component {
         this.notification = useService("notification");
         this.action = useService("action");
         this.DOCS = DOCS;
+        this.UNIDADES = UNIDADES;
         this.state = useState({
             pantalla: "inicio",
             cargando: true,
@@ -54,6 +57,10 @@ export class MaterialProyecto extends Component {
     n(v) {
         const x = Number(v || 0);
         return Number.isInteger(x) ? x.toLocaleString("es-MX") : x.toLocaleString("es-MX", { maximumFractionDigits: 2 });
+    }
+    // Cantidades de material: hasta 3 decimales (0.049 de un tramo).
+    q(v) {
+        return Number(v || 0).toLocaleString("es-MX", { maximumFractionDigits: 3 });
     }
     pl(cant, uno, varios) {
         return `${this.n(cant)} ${Number(cant) === 1 ? uno : varios}`;
@@ -103,7 +110,7 @@ export class MaterialProyecto extends Component {
         try {
             const d = await this.orm.call(MODEL, "datos", [proyectoId || false, ventaId || false]);
             this.state.d = d;
-            this.state.pestana = d.hay_maquinas ? "maquinas" : "material";
+            this.state.pestana = d.por_revisar ? "almacen" : (d.hay_maquinas ? "maquinas" : "material");
         } catch (e) {
             this._err(e);
             this.state.pantalla = "inicio";
@@ -150,7 +157,7 @@ export class MaterialProyecto extends Component {
         const en15 = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
         this.state.modal = {
             tipo: "pedir", maq, texto: "", resultados: [], lineas: [],
-            fecha: en15, comentario: "", buscando: false,
+            fecha: en15, comentario: "", buscando: false, avisoFecha: "",
         };
     }
     alBuscarProducto(ev) {
@@ -170,7 +177,12 @@ export class MaterialProyecto extends Component {
         const m = this.state.modal;
         const ya = m.lineas.find((l) => l.product_id === p.id);
         if (ya) { ya.cantidad += 1; }
-        else { m.lineas.push({ product_id: p.id, nombre: p.nombre, clave: p.clave, unidad: p.unidad, cantidad: 1, nota: "" }); }
+else {
+            m.lineas.push({
+                product_id: p.id, nombre: p.nombre, clave: p.clave, unidad: p.unidad, cantidad: 1, nota: "",
+                largo: p.largo, largo_unidad: p.largo_unidad, porMedida: false, medida: 0, medida_unidad: "cm",
+            });
+        }
         m.texto = "";
         m.resultados = [];
     }
@@ -190,6 +202,28 @@ export class MaterialProyecto extends Component {
         if (tope !== undefined && v > tope) v = tope;
         l.cantidad = v;
     }
+    // Pedir un pedazo por su medida: el sistema calcula qué parte de la pieza es.
+    alternarMedida(l) {
+        l.porMedida = !l.porMedida;
+        if (l.porMedida && !l.medida) l.medida = 30;
+    }
+    alMedida(l, ev) {
+        const v = parseFloat(ev.target.value);
+        l.medida = isNaN(v) || v < 0 ? 0 : v;
+    }
+    fraccion(l) {
+        if (!l.porMedida || !l.largo) return Number(l.cantidad || 0);
+        return (Number(l.medida || 0) * METROS[l.medida_unidad]) / (l.largo * METROS[l.largo_unidad]);
+    }
+    get pedidoValido() {
+        const m = this.state.modal;
+        return m && m.lineas && m.lineas.length && m.lineas.every((l) => this.fraccion(l) > 0);
+    }
+    alFechaPedido(ev) {
+        const m = this.state.modal;
+        m.fecha = ev.target.value;
+        m.avisoFecha = "";
+    }
     async guardarPedido() {
         const m = this.state.modal;
         const d = this.state.d;
@@ -198,28 +232,77 @@ export class MaterialProyecto extends Component {
         try {
             const r = await this.orm.call(MODEL, "pedir_material", [
                 d.proyecto.id, m.maq.id || false, m.fecha, m.comentario,
-                m.lineas.map((l) => ({ product_id: l.product_id, cantidad: l.cantidad, nota: l.nota })),
+                m.lineas.map((l) => ({
+                    product_id: l.product_id, cantidad: l.cantidad, nota: l.nota,
+                    medida: l.porMedida ? l.medida : 0, medida_unidad: l.porMedida ? l.medida_unidad : "",
+                })),
+                Boolean(m.avisoFecha),
             ]);
+            if (!r.ok && r.aviso_fecha) {
+                // Fecha fuera de lo normal: se pide confirmarla antes de guardar.
+                m.avisoFecha = r.aviso_fecha;
+                this.state.enviando = false;
+                return;
+            }
             this.state.modal = null;
-            this.notification.add(`Requisición guardada con ${this.pl(r.renglones, 'producto', 'productos')}. Queda por enviar a compras.`, { type: "success" });
+            this.notification.add(`Pedido guardado con ${this.pl(r.renglones, 'producto', 'productos')}. Almacén lo revisa en su mesa de surtido.`, { type: "success" });
             await this.refrescar();
         } catch (e) { this._err(e); }
         this.state.enviando = false;
     }
 
-    // ------------------------------------------------------ enviar a compras
-    confirmarEnvio() {
-        this.state.modal = { tipo: "enviar" };
-    }
-    async enviarACompras() {
+    // ------------------------------------------------------ mesa de surtido
+    // Cada toque guarda de inmediato: en tableta no hay botón de «guardar».
+    async decidir(renglones, almacen) {
         if (this.state.enviando) return;
         this.state.enviando = true;
         try {
-            const r = await this.orm.call(MODEL, "enviar_a_compras", [this.state.d.proyecto.id]);
-            this.state.modal = null;
-            this.notification.add(`Listo: ${this.pl(r.requisiciones, 'requisición sumada', 'requisiciones sumadas')} en la solicitud ${r.folio}, ${this.pl(r.productos, 'producto', 'productos')}.`, { type: "success" });
+            await this.orm.call(MODEL, "decidir", [
+                this.state.d.proyecto.id,
+                renglones.map((r) => ({ id: r.id, almacen: almacen === "todo" ? r.cantidad : almacen })),
+            ]);
             await this.refrescar();
-            this.state.pestana = "documentos";
+        } catch (e) { this._err(e); }
+        this.state.enviando = false;
+    }
+    abiertos(p) {
+        return p.renglones.filter((r) => r.estado === "pendiente");
+    }
+    abrirParcial(p, r) {
+        this.state.modal = { tipo: "parcial", p, r, cantidad: r.estado === "pendiente" ? 0 : r.almacen };
+    }
+    alParcial(ev) {
+        const m = this.state.modal;
+        let v = parseFloat(ev.target.value);
+        if (isNaN(v) || v < 0) v = 0;
+        if (v > m.r.cantidad) v = m.r.cantidad;
+        m.cantidad = v;
+    }
+    async guardarParcial() {
+        const m = this.state.modal;
+        this.state.modal = null;
+        await this.decidir([m.r], m.cantidad);
+    }
+
+    // ------------------------------------------------------ pasar a compras
+    confirmarEnvio() {
+        this.state.modal = { tipo: "enviar" };
+    }
+    get porPasar() {
+        return this.state.d.compras.filter((c) => c.clave === "por_pasar");
+    }
+    async pasarACompras() {
+        if (this.state.enviando) return;
+        this.state.enviando = true;
+        try {
+            const r = await this.orm.call(MODEL, "pasar_a_compras", [this.state.d.proyecto.id]);
+            this.state.modal = null;
+            const msg = r.folio
+                ? `Solicitud ${r.folio} para compras: ${this.pl(r.productos, 'producto', 'productos')}, ${this.pl(r.piezas, 'pieza completa', 'piezas completas')}.`
+                : "No hizo falta comprar más: alcanza con el sobrante de lo ya pedido.";
+            this.notification.add(msg, { type: "success" });
+            await this.refrescar();
+            this.state.pestana = "compras";
         } catch (e) { this._err(e); }
         this.state.enviando = false;
     }

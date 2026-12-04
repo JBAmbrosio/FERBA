@@ -319,8 +319,97 @@
     .mp-campos-uno { grid-template-columns: 1fr; }
     .mp-puntos { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; li { display: flex; gap: 10px; align-items: baseline; } i { color: #16a34a; } }
 
+    // ----------------------------------------------------- mesa de surtido
+    // Pensada para tableta: botones altos, un toque por decisión.
+    .mp-tab-n {
+        display: inline-grid; place-items: center; min-width: 20px; height: 20px; margin-left: 7px; padding: 0 6px;
+        border-radius: 99px; background: var(--mp-ambar); color: #fff; font-size: 12px; font-weight: 700;
+    }
+    .mp-aviso-compras { background: #f5f3ff; border-color: #ddd6fe; .mp-aviso-txt { span, strong { color: #4c1d95; } } }
+    .mp-btn-verde { border-color: #bbf7d0; background: #f0fdf4; color: #166534; i { color: #16a34a; } }
+    .mp-btn-ambar { border-color: #fde68a; background: #fffbeb; color: #92400e; i { color: var(--mp-ambar); } }
+    .mp-btn-chico { height: 32px; padding: 0 10px; font-size: 13px; }
+    .mp-mesa { background: var(--mp-card); border-radius: 14px; box-shadow: var(--mp-shadow); overflow: hidden; }
+    .mp-mesa.lista { opacity: .78; }
+    .mp-mesa-cab {
+        display: flex; align-items: center; gap: 16px; padding: 14px 16px; background: #fafbfc; border-bottom: 1px solid var(--mp-line);
+        .mp-pieza { font-size: 16px; }
+        .mp-clave b { color: var(--mp-ink); }
+    }
+    .mp-mesa-txt { flex: 1; min-width: 0; }
+    .mp-mesa-exist {
+        flex: none; display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums;
+        b { font-size: 17px; }
+        small { color: var(--mp-muted); font-size: 12px; }
+    }
+    .mp-mesa-todo { flex: none; display: flex; gap: 8px; }
+    .mp-ren {
+        display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-bottom: 1px solid #f0f1f4;
+        border-left: 4px solid transparent;
+        &:last-child { border-bottom: 0; }
+    }
+    .mp-ren-pendiente { border-left-color: #f59e0b; }
+    .mp-ren-surtida { border-left-color: #16a34a; }
+    .mp-ren-por_comprar { border-left-color: var(--mp-brand); }
+    .mp-ren-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .mp-ren-maq { font-weight: 600; i { color: var(--mp-brand); margin-right: 3px; } }
+    .mp-ren-cant { font-size: 14px; font-variant-numeric: tabular-nums; b { font-weight: 700; } }
+    .mp-ren-sub { color: var(--mp-muted); font-size: 12.5px; }
+    .mp-ren-acc {
+        flex: none; display: flex; align-items: center; gap: 8px;
+        .mp-btn:not(.mp-btn-chico) { height: 46px; }
+    }
+
+    // ------------------------------------------------- requisición de compras
+    .mp-leyenda { display: flex; flex-wrap: wrap; gap: 6px; }
+    .mp-col {
+        display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px;
+        font-size: 12.5px; font-weight: 700; white-space: nowrap;
+    }
+    .mp-col-revision { background: #e5e7eb; color: #374151; }
+    .mp-col-por_pasar { background: #fef3c7; color: #92400e; }
+    .mp-col-pedido { background: #ffedd5; color: #9a3412; }
+    .mp-col-comprado { background: #dbeafe; color: #1e40af; }
+    .mp-col-parcial { background: #cffafe; color: #155e75; }
+    .mp-col-completo { background: #ede9fe; color: #5b21b6; }
+    .mp-tabla tr[class^="mp-fila-"] td:first-child { border-left: 4px solid transparent; }
+    .mp-tabla tr.mp-fila-revision td:first-child { border-left-color: #9ca3af; }
+    .mp-tabla tr.mp-fila-por_pasar td:first-child { border-left-color: #f59e0b; }
+    .mp-tabla tr.mp-fila-pedido td:first-child { border-left-color: #ea580c; }
+    .mp-tabla tr.mp-fila-comprado td:first-child { border-left-color: #2563eb; }
+    .mp-tabla tr.mp-fila-parcial td:first-child { border-left-color: #0891b2; }
+    .mp-tabla tr.mp-fila-completo td:first-child { border-left-color: #7c3aed; }
+    .mp-tabla tr.mp-fila-completo td { background: #faf8ff; }
+    .mp-tabla small { color: var(--mp-muted); }
+    .mp-parte { display: block; color: var(--mp-muted); font-size: 12.5px; i { margin-right: 3px; } b { color: var(--mp-ink); } }
+    .mp-compra-n {
+        flex: none; display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums;
+        b { font-size: 20px; line-height: 1.1; }
+        small { color: var(--mp-muted); font-size: 12px; }
+    }
+
+    // ---------------------------------------------------- pedir por medida
+    .mp-medida {
+        display: flex; flex: none; border: 1px solid var(--mp-line); border-radius: 10px; overflow: hidden;
+        input {
+            width: 76px; height: 40px; border: 0; outline: 0; text-align: center; font-weight: 700; font-size: 16px;
+            font-variant-numeric: tabular-nums; -moz-appearance: textfield;
+            &::-webkit-outer-spin-button, &::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        }
+        select { height: 40px; border: 0; border-left: 1px solid var(--mp-line); background: #fafbfc; padding: 0 8px; font-weight: 600; outline: 0; }
+    }
+    .mp-alerta {
+        display: flex; align-items: baseline; gap: 10px; margin-top: 12px; padding: 12px 14px;
+        background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; color: #991b1b; font-size: 14px;
+    }
+    .mp-parcial-txt { margin-bottom: 12px; i { color: var(--mp-brand); } }
+
     // ------------------------------------------------------------- angosto
     @media (max-width: 860px) {
+        .mp-mesa-cab { flex-wrap: wrap; }
+        .mp-mesa-todo { width: 100%; .mp-btn { flex: 1; justify-content: center; } }
+        .mp-ren { flex-direction: column; align-items: stretch; }
+        .mp-ren-acc { .mp-btn:not(.mp-btn-chico) { flex: 1; justify-content: center; } }
         .mp-wrap { padding: 16px 14px 56px; }
         .mp-kpis { grid-template-columns: 1fr 1fr; }
         .mp-kpi-num { font-size: 24px; }

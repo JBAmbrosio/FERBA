@@ -14,6 +14,8 @@ from collections import OrderedDict, defaultdict
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
+from .necesidad import MEDIDAS
+
 _logger = logging.getLogger(__name__)
 
 RFQ = 'x_rfq'
@@ -29,7 +31,11 @@ F_SOL_PROD = 'x_studio_many2one_field_Hc2Sw'
 F_REQ_SOL = 'x_studio_many2one_field_R5ZUP'
 F_PO_REQ = 'x_studio_many2one_field_6NXEy'
 
-ESTADO_RFQ = {'0': 'Por enviar', '1': 'Enviada', '2': 'Consolidada'}
+NEC = 'ferba.material.necesidad'
+ENVIO = 'ferba.material.envio'
+DIAS_FECHA_RARA = 60
+
+ESTADO_RFQ = {'0': 'En almacén', '1': 'Enviada', '2': 'Consolidada'}
 ESTADO_SOL = {'0': 'En almacén', '2': 'Consolidada', '1': 'Enviada a compras'}
 ESTADO_PO = {'draft': 'Cotización', 'sent': 'Cotización', 'to approve': 'Por aprobar',
              'purchase': 'Comprada', 'done': 'Comprada', 'cancel': 'Cancelada'}
@@ -50,7 +56,50 @@ class MaterialProyecto(models.AbstractModel):
     @api.model
     def _prod(self, p):
         return {'id': p.id, 'nombre': p.name or '', 'clave': p.default_code or '',
-                'categoria': p.categ_id.name or '', 'unidad': p.uom_id.name or ''}
+                'categoria': p.categ_id.name or '', 'unidad': p.uom_id.name or '',
+                'largo': p.ferba_pieza_largo or 0, 'largo_unidad': p.ferba_pieza_unidad or 'm',
+                'multiplo': p.ferba_multiplo_compra or 0}
+
+    @api.model
+    def _redondea(self, p, falta):
+        """Faltante -> lo que se compra: pieza completa (o el múltiplo del producto).
+
+        Las solicitudes de Studio guardan enteros, así que el resultado es entero.
+        """
+        if falta <= 1e-9:
+            return 0.0
+        m = p.ferba_multiplo_compra if p.ferba_multiplo_compra > 0 else 1.0
+        total = math.ceil(falta / m - 1e-9) * m
+        return float(math.ceil(total - 1e-9))
+
+    @api.model
+    def _medida_txt(self, n):
+        return ('%s %s' % (self._num(n.medida), n.medida_unidad)) if n.medida and n.medida_unidad else ''
+
+    @api.model
+    def _sincronizar(self, proyecto):
+        """Las requisiciones por máquina hechas fuera de esta pantalla entran a la mesa."""
+        Nec = self.env[NEC].sudo()
+        lineas = self.env[RFQ_LINE].sudo().search([
+            ('x_rfq_id.x_studio_proyecto', '=', proyecto.id), ('x_rfq_id.' + F_RFQ_ESTADO, '=', '0')])
+        if not lineas:
+            return
+        ya = set(Nec.search([('rfq_line_ref', 'in', lineas.ids)]).mapped('rfq_line_ref'))
+        vals = []
+        for l in lineas:
+            p = l[F_RFQ_PROD]
+            cant = l.x_studio_cantidad or 0
+            sub = l.x_componente or l.x_rfq_id.x_componentes
+            if l.id in ya or not p or cant <= 0 or not sub:
+                continue
+            vals.append({
+                'proyecto_id': proyecto.id, 'subpartida_id': sub.id, 'product_id': p.id,
+                'cantidad': cant, 'nota': '' if (l.x_name or '') == 'nota' else (l.x_name or ''),
+                'fecha_limite': l.x_fecha_limite or l.x_rfq_id.x_studio_fecha_limite,
+                'rfq_ref': l.x_rfq_id.id, 'rfq_line_ref': l.id,
+            })
+        if vals:
+            Nec.create(vals)
 
     @api.model
     def _mo_de(self, proyecto):
@@ -195,6 +244,14 @@ class MaterialProyecto(models.AbstractModel):
         sin = {'id': 0, 'nombre': 'Sin máquina asignada', 'clave': '', 'cantidad': 0, 'pedido': 0,
                'entregado': 0, 'requisiciones': 0, 'por_enviar': 0, 'mat': OrderedDict()}
 
+        # --- necesidades (cantidad real por partida)
+        Nec = env[NEC].sudo()
+        necs = Nec.browse()
+        if proyecto:
+            self._sincronizar(proyecto)
+            necs = Nec.search([('proyecto_id', '=', proyecto.id)])
+        real = {n.rfq_line_ref: n.cantidad for n in necs if n.rfq_line_ref}
+
         # --- requisiciones
         Rfq = env[RFQ].sudo()
         if proyecto:
@@ -212,7 +269,7 @@ class MaterialProyecto(models.AbstractModel):
                 material[p.id] = d
             return material[p.id]
 
-        docs_rfq, por_enviar_ids = [], []
+        docs_rfq = []
         for r in rfqs:
             lineas = r.x_studio_rfq
             sub_cab = r.x_componentes.id if 'x_componentes' in r._fields else False
@@ -221,7 +278,7 @@ class MaterialProyecto(models.AbstractModel):
                 p = l[F_RFQ_PROD]
                 if not p:
                     continue
-                cant = l.x_studio_cantidad or 0
+                cant = real.get(l.id, l.x_studio_cantidad or 0)
                 mat(p)['pedido'] += cant
                 sid = (l.x_componente.id if l.x_componente else False) or sub_cab
                 blo = subs.get(sid, sin)
@@ -234,8 +291,6 @@ class MaterialProyecto(models.AbstractModel):
                 blo['requisiciones'] += 1
                 if r[F_RFQ_ESTADO] == '0':
                     blo['por_enviar'] += 1
-            if r[F_RFQ_ESTADO] == '0' and lineas and (vistas - {0}):
-                por_enviar_ids.append(r.id)
             if len(docs_rfq) < 80:
                 docs_rfq.append({
                     'id': r.id, 'folio': r.x_name or '', 'detalle': r.x_cometarios or '',
@@ -353,11 +408,174 @@ class MaterialProyecto(models.AbstractModel):
             'material': filas,
             'totales': tot,
             'productos': prods,
-            'por_enviar': len(por_enviar_ids),
+            'mesa': self._mesa(necs, subs, wh),
+            'compras': self._compras(proyecto, necs, subs, material),
+            'por_revisar': len(necs.filtered(lambda n: n.estado == 'pendiente')),
+            'por_pasar': len(necs.filtered(lambda n: n.estado == 'por_comprar')),
             'cotizaciones': cotizaciones,
             'docs': {'requisiciones': docs_rfq, 'solicitudes': docs_sol, 'compras': docs_req,
                      'ordenes': docs_po, 'entregas': entregas},
         }
+
+    # ------------------------------------------------------ mesa de surtido
+    @api.model
+    def _mesa(self, necs, subs, wh):
+        """Almacén: cada producto con todas sus partidas juntas."""
+        por = OrderedDict()
+        for n in necs:
+            if n.estado == 'en_compras':
+                continue
+            por.setdefault(n.product_id.id, []).append(n)
+        if not por:
+            return []
+        P = self.env['product.product'].sudo().with_company(self.env.company)
+        existencia = {p.id: p.qty_available for p in P.browse(list(por.keys()))}
+        en_proy = defaultdict(float)
+        if wh and wh.lot_stock_id:
+            for q in self.env['stock.quant'].sudo().search([
+                    ('product_id', 'in', list(por.keys())), ('location_id', 'child_of', wh.lot_stock_id.id)]):
+                en_proy[q.product_id.id] += q.quantity
+        out = []
+        for pid, lst in por.items():
+            p = lst[0].product_id
+            d = self._prod(p)
+            d.update(existencia=existencia.get(pid, 0), en_proyecto=en_proy.get(pid, 0),
+                     pedido=sum(n.cantidad for n in lst),
+                     pendientes=len([n for n in lst if n.estado == 'pendiente']),
+                     renglones=[{
+                         'id': n.id, 'cantidad': n.cantidad, 'medida': self._medida_txt(n),
+                         'maquina': subs[n.subpartida_id.id]['nombre'] if n.subpartida_id.id in subs
+                                    else (n.subpartida_id.product_id.name or 'Proyecto completo'),
+                         'nota': n.nota or '', 'pide': n.create_uid.name or '',
+                         'fecha': fields.Date.to_string(n.fecha_limite) if n.fecha_limite else '',
+                         'estado': n.estado, 'almacen': n.cantidad_almacen,
+                     } for n in lst])
+            out.append(d)
+        out.sort(key=lambda d: (0 if d['pendientes'] else 1, d['categoria'], d['nombre']))
+        return out
+
+    @api.model
+    def decidir(self, proyecto_id, decisiones):
+        """El almacenista dice, renglón por renglón, cuánto cubre con lo que tiene.
+
+        almacen = None deshace la revisión; 0 = falta todo; la cantidad pedida = lo tengo.
+        """
+        self._check()
+        Nec = self.env[NEC].sudo()
+        hechas = 0
+        for d in (decisiones or []):
+            n = Nec.browse(int(d.get('id') or 0))
+            if not n.exists() or n.proyecto_id.id != int(proyecto_id):
+                continue
+            if n.estado == 'en_compras':
+                raise UserError("%s ya se pasó a compras; ya no se puede cambiar aquí." % n.product_id.display_name)
+            a = d.get('almacen')
+            if a is None or a is False:
+                n.write({'estado': 'pendiente', 'cantidad_almacen': 0, 'decidio_id': False, 'decidio_el': False})
+            else:
+                a = min(max(float(a), 0.0), n.cantidad)
+                n.write({'estado': 'surtida' if a >= n.cantidad - 1e-6 else 'por_comprar',
+                         'cantidad_almacen': a, 'decidio_id': self.env.user.id,
+                         'decidio_el': fields.Datetime.now()})
+            hechas += 1
+        return {'ok': True, 'renglones': hechas}
+
+    # ------------------------------------------------- requisición de compras
+    @api.model
+    def _enviado(self, proyecto):
+        env_ = defaultdict(float)
+        if proyecto:
+            for e in self.env[ENVIO].sudo().search([('proyecto_id', '=', proyecto.id)]):
+                env_[e.product_id.id] += e.cantidad
+        return env_
+
+    @api.model
+    def _compras(self, proyecto, necs, subs, material):
+        """Compras: un renglón vivo por producto, faltante sumado y en pieza completa."""
+        por = OrderedDict()
+        for n in necs:
+            por.setdefault(n.product_id.id, []).append(n)
+        enviado = self._enviado(proyecto)
+        out = []
+        for pid, lst in por.items():
+            p = lst[0].product_id
+            falta = sum(n.falta() for n in lst if n.estado in ('por_comprar', 'en_compras'))
+            pend = len([n for n in lst if n.estado == 'pendiente'])
+            if falta <= 1e-9 and not pend:
+                continue        # almacén lo cubrió completo: compras no lo ve
+            comprar = self._redondea(p, falta)
+            ya = enviado.get(pid, 0)
+            m = material.get(pid, {})
+            comprado, recibido = m.get('comprado', 0), m.get('recibido', 0)
+            if comprar <= 0:
+                clave, estado = 'revision', 'En revisión de almacén'
+            elif ya < comprar - 1e-6:
+                clave, estado = 'por_pasar', 'Por pasar a compras'
+            elif recibido >= comprar - 1e-6:
+                clave, estado = 'completo', 'Recibido completo'
+            elif recibido > 0:
+                clave, estado = 'parcial', 'Recibido en parte'
+            elif comprado >= comprar - 1e-6:
+                clave, estado = 'comprado', 'Comprado, por llegar'
+            else:
+                clave, estado = 'pedido', 'Pedido a compras'
+            d = self._prod(p)
+            d['codigo'] = d.pop('clave')     # 'clave' es aquí el estado (color) del renglón
+            d.update(falta=falta, comprar=comprar, sobrante=max(0.0, comprar - falta), enviado=ya,
+                     comprado=comprado, recibido=recibido, pendientes=pend, clave=clave, estado=estado,
+                     partidas=[{
+                         'maquina': subs[n.subpartida_id.id]['nombre'] if n.subpartida_id.id in subs
+                                    else (n.subpartida_id.product_id.name or 'Proyecto completo'),
+                         'cantidad': n.falta(), 'medida': self._medida_txt(n),
+                         'por_revisar': n.estado == 'pendiente', 'pedido': n.cantidad,
+                     } for n in lst if n.estado == 'pendiente' or n.falta() > 1e-9])
+            out.append(d)
+        orden = {'por_pasar': 0, 'revision': 1, 'pedido': 2, 'comprado': 3, 'parcial': 4, 'completo': 5}
+        out.sort(key=lambda d: (orden[d['clave']], d['categoria'], d['nombre']))
+        return out
+
+    @api.model
+    def pasar_a_compras(self, proyecto_id):
+        """Lo que almacén marcó como faltante llega a compras: sumado y en pieza completa."""
+        self._check()
+        env = self.env
+        proyecto = env['account.analytic.account'].sudo().browse(int(proyecto_id))
+        if not proyecto.exists():
+            raise UserError("El proyecto ya no existe.")
+        Nec = env[NEC].sudo()
+        nuevas = Nec.search([('proyecto_id', '=', proyecto.id), ('estado', '=', 'por_comprar')])
+        if not nuevas:
+            raise UserError("No hay faltantes por pasar a compras. Primero almacén revisa lo pedido.")
+        enviado = self._enviado(proyecto)
+        suma, cubiertos = OrderedDict(), 0
+        for p in nuevas.mapped('product_id'):
+            todas = Nec.search([('proyecto_id', '=', proyecto.id), ('product_id', '=', p.id),
+                                ('estado', 'in', ('por_comprar', 'en_compras'))])
+            delta = self._redondea(p, sum(n.falta() for n in todas)) - enviado.get(p.id, 0)
+            if delta <= 1e-6:
+                cubiertos += 1      # el sobrante de la compra anterior alcanza
+                continue
+            d = {'p': p, 'total': delta, 'partes': OrderedDict(), 'fecha': False}
+            for n in nuevas.filtered(lambda n: n.product_id == p):
+                d['partes'][n.subpartida_id.id] = d['partes'].get(n.subpartida_id.id, 0) + n.falta()
+                if n.fecha_limite and (not d['fecha'] or n.fecha_limite < d['fecha']):
+                    d['fecha'] = n.fecha_limite
+            suma[p.id] = d
+        sol, folio = env[SOL].browse(), False
+        if suma:
+            sol, folio = self._crear_solicitud(
+                proyecto, suma, 'Faltante revisado por almacén: %s productos, en pieza completa.' % len(suma))
+            env[ENVIO].sudo().create([{
+                'proyecto_id': proyecto.id, 'product_id': pid, 'cantidad': d['total'],
+                'solicitud_ref': sol.id, 'folio': folio} for pid, d in suma.items()])
+        nuevas.write({'estado': 'en_compras'})
+        # La requisición de ingeniería se cierra cuando todos sus renglones ya tienen destino.
+        rfq_ids = [r for r in set(Nec.search([('proyecto_id', '=', proyecto.id)]).mapped('rfq_ref')) if r]
+        abiertas = set(Nec.search([('rfq_ref', 'in', rfq_ids), ('estado', 'in', ('pendiente', 'por_comprar'))]).mapped('rfq_ref'))
+        rfqs = env[RFQ].sudo().browse([r for r in rfq_ids if r not in abiertas]).exists()
+        self._cerrar_rfqs(rfqs.filtered(lambda r: r[F_RFQ_ESTADO] == '0'), sol, folio)
+        return {'ok': True, 'solicitud_id': sol.id, 'folio': folio or '', 'productos': len(suma),
+                'cubiertos': cubiertos, 'piezas': sum(d['total'] for d in suma.values())}
 
     # ------------------------------------------------------- pedir material
     @api.model
@@ -372,22 +590,39 @@ class MaterialProyecto(models.AbstractModel):
         return [self._prod(p) for p in P.search(dom, limit=12)]
 
     @api.model
-    def pedir_material(self, proyecto_id, subpartida_id, fecha_limite, comentario, lineas):
-        """Crea una requisición para UNA máquina, con sus renglones ya marcados."""
+    def pedir_material(self, proyecto_id, subpartida_id, fecha_limite, comentario, lineas, confirmar_fecha=False):
+        """Pide material para UNA máquina, en cantidad real.
+
+        Cada renglón queda como necesidad (cantidad real, puede ser fracción) y la
+        requisición de Studio se crea como su espejo en piezas enteras.
+        """
         self._check()
         env = self.env
         proyecto = env['account.analytic.account'].sudo().browse(int(proyecto_id))
         if not proyecto.exists():
             raise UserError("El proyecto ya no existe.")
-        limpias = []
+        P = env['product.product'].sudo()
+        limpias = []        # (producto, cantidad real, nota, medida, unidad de la medida)
         for l in (lineas or []):
-            cant = int(math.ceil(float(l.get('cantidad') or 0)))
-            if l.get('product_id') and cant > 0:
-                limpias.append((int(l['product_id']), cant, (l.get('nota') or '').strip()))
+            if not l.get('product_id'):
+                continue
+            p = P.browse(int(l['product_id']))
+            medida, unidad = float(l.get('medida') or 0), l.get('medida_unidad') or ''
+            if medida > 0 and unidad in MEDIDAS and p.ferba_pieza_largo > 0:
+                cant = medida * MEDIDAS[unidad] / (p.ferba_pieza_largo * MEDIDAS[p.ferba_pieza_unidad or 'm'])
+            else:
+                cant, medida, unidad = float(l.get('cantidad') or 0), 0, False
+            if cant > 0:
+                limpias.append((p, round(cant, 4), (l.get('nota') or '').strip(), medida, unidad))
         if not limpias:
             raise UserError("Agrega al menos una pieza con cantidad.")
         if not fecha_limite:
             raise UserError("Indica para cuándo se necesita el material.")
+        f, hoy = fields.Date.to_date(fecha_limite), fields.Date.context_today(self)
+        if not confirmar_fecha and (f < hoy or (f - hoy).days > DIAS_FECHA_RARA):
+            return {'ok': False, 'aviso_fecha': (
+                "La fecha %s ya pasó." % f.strftime('%d/%m/%Y') if f < hoy else
+                "La fecha %s queda a %s días de hoy." % (f.strftime('%d/%m/%Y'), (f - hoy).days))}
         mo = self._mo_de(proyecto)
         venta = self._venta_de(proyecto, mo)
         presupuesto = self._presupuesto_de(proyecto, venta)
@@ -404,26 +639,27 @@ class MaterialProyecto(models.AbstractModel):
             'x_orden_production': mo.id if (mo and sub) else False,
             'x_componentes': sub.id if sub else False,
             'x_studio_rfq': [(0, 0, {
-                F_RFQ_PROD: pid, 'x_studio_cantidad': cant, 'x_name': nota or 'nota',
+                F_RFQ_PROD: p.id, 'x_studio_cantidad': int(math.ceil(cant - 1e-9)),
+                'x_name': ' · '.join(t for t in (
+                    ('%s %s' % (self._num(medida), unidad)) if medida else
+                    ('' if float(cant).is_integer() else '%s %s' % (self._num(cant), p.uom_id.name)),
+                    nota) if t) or 'nota',
                 'x_componente': sub.id if sub else False, 'x_fecha_limite': fecha_limite,
-            }) for pid, cant, nota in limpias],
+            }) for p, cant, nota, medida, unidad in limpias],
         }
         if venta and 'x_cotizacin' in env[RFQ]._fields:
             vals['x_cotizacin'] = venta.id
             vals['x_cliente_1'] = venta.partner_id.id
         rfq = env[RFQ].sudo().create(vals)
         rfq.message_post(body="Requisición creada desde Material por proyecto por %s." % env.user.name)
+        env[NEC].sudo().create([{
+            'proyecto_id': proyecto.id, 'subpartida_id': sub.id if sub else False, 'product_id': p.id,
+            'cantidad': cant, 'medida': medida, 'medida_unidad': unidad or False, 'nota': nota,
+            'fecha_limite': fecha_limite, 'rfq_ref': rfq.id, 'rfq_line_ref': linea.id,
+        } for linea, (p, cant, nota, medida, unidad) in zip(rfq.x_studio_rfq.sorted('id'), limpias)])
         return {'ok': True, 'id': rfq.id, 'renglones': len(limpias)}
 
-    # ------------------------------------------------------ enviar a compras
-    @api.model
-    def enviar_a_compras(self, proyecto_id):
-        self._check()
-        rfqs = self.env[RFQ].sudo().search([
-            ('x_studio_proyecto', '=', int(proyecto_id)), (F_RFQ_ESTADO, '=', '0')])
-        # Solo lo pedido para una máquina; lo demás sigue su camino de siempre.
-        rfqs = rfqs.filtered(lambda r: r.x_componentes or any(l.x_componente for l in r.x_studio_rfq))
-        return self._consolidar(rfqs)
+    # --------------------------------------------- consolidar (botón de Studio)
 
     @api.model
     def consolidar_registros(self, records):
@@ -466,6 +702,33 @@ class MaterialProyecto(models.AbstractModel):
         if not suma:
             raise UserError("Las requisiciones seleccionadas no tienen piezas.")
 
+        sol, folio = self._crear_solicitud(proyecto, suma, 'Consolidado de %s requisiciones: %s' % (
+            len(rfqs), ', '.join(r.x_cometarios or r.x_name or '' for r in rfqs)[:400]), presupuesto)
+        self._cerrar_rfqs(rfqs, sol, folio)
+        # Lo consolidado por este botón ya no pasa por la mesa de surtido.
+        necs = env[NEC].sudo().search([('rfq_ref', 'in', rfqs.ids), ('estado', '!=', 'en_compras')])
+        if necs:
+            necs.write({'estado': 'en_compras', 'cantidad_almacen': 0})
+            env[ENVIO].sudo().create([{
+                'proyecto_id': proyecto.id, 'product_id': pid, 'cantidad': d['total'],
+                'solicitud_ref': sol.id, 'folio': folio}
+                for pid, d in suma.items() if pid in necs.mapped('product_id').ids])
+        sol.message_post(body="Consolidado %s: %s requisiciones, %s productos distintos." % (
+            folio, len(rfqs), len(suma)))
+        return {'ok': True, 'solicitud_id': sol.id, 'folio': folio,
+                'requisiciones': len(rfqs), 'productos': len(suma)}
+
+    @api.model
+    def _crear_solicitud(self, proyecto, suma, comentario, presupuesto=None):
+        """Solicitud de Studio con un renglón por producto y el desglose por máquina.
+
+        suma: {producto_id: {'p', 'total' (piezas enteras), 'partes' {máquina: cantidad}, 'fecha'}}
+        """
+        env = self.env
+        mo = self._mo_de(proyecto)
+        venta = self._venta_de(proyecto, mo)
+        if presupuesto is None:
+            presupuesto = self._presupuesto_de(proyecto, venta)
         Seq = env['ir.sequence'].sudo()
         folio = Seq.next_by_code('x_solicitudes.consolidation') or Seq.next_by_code('x_solicitudes') or 'CONSOLIDADO'
         fechas = [d['fecha'] for d in suma.values() if d['fecha']]
@@ -475,8 +738,7 @@ class MaterialProyecto(models.AbstractModel):
             'x_studio_proyectos': proyecto.id,
             'x_studio_proyecto': presupuesto.id if presupuesto else False,
             'x_studio_estado_solicitudes': '2',
-            'x_comentarios': 'Consolidado de %s requisiciones: %s' % (
-                len(rfqs), ', '.join(r.x_cometarios or r.x_name or '' for r in rfqs)[:400]),
+            'x_comentarios': comentario,
         }
         Sol = env[SOL].sudo()
         if mo and 'x_order_production' in Sol._fields:
@@ -492,7 +754,7 @@ class MaterialProyecto(models.AbstractModel):
             p = d['p']
             desglose = ' · '.join(
                 '%s %s' % ((Mv.browse(sid).product_id.default_code or Mv.browse(sid).product_id.name or 'Máquina')
-                           if sid else 'Sin máquina', int(c))
+                           if sid else 'Sin máquina', self._num(c))
                 for sid, c in d['partes'].items())
             unica = list(d['partes'].keys())[0] if len(d['partes']) == 1 else False
             env[SOL_LINE].sudo().create({
@@ -509,21 +771,22 @@ class MaterialProyecto(models.AbstractModel):
                     'x_categoria': p.categ_id.id, 'x_sequence': seq, 'x_bandera_linea_nueva': True,
                 })
             seq += 10
+        return sol, folio
 
+    @api.model
+    def _cerrar_rfqs(self, rfqs, sol, folio):
+        Seq = self.env['ir.sequence'].sudo()
         for r in rfqs:
             v = {F_RFQ_ESTADO: '2', 'x_studio_estatus_rfq': '1'}
-            if 'x_studio_solicitud' in r._fields:
+            if sol and 'x_studio_solicitud' in r._fields:
                 v['x_studio_solicitud'] = sol.id
             if not r.x_studio_secuencia:
                 f = Seq.next_by_code('x_rfq')
                 if f:
                     v.update(x_studio_secuencia=f, x_name=f)
             r.write(v)
-            r.message_post(body="Consolidada en la solicitud %s." % folio)
-        sol.message_post(body="Consolidado %s: %s requisiciones, %s productos distintos." % (
-            folio, len(rfqs), len(suma)))
-        return {'ok': True, 'solicitud_id': sol.id, 'folio': folio,
-                'requisiciones': len(rfqs), 'productos': len(suma)}
+            r.message_post(body=("Consolidada en la solicitud %s." % folio) if folio
+                           else "Revisada en almacén: se cubre con existencia, no requiere compra.")
 
     # ------------------------------------------------------ entregar a taller
     @api.model
@@ -551,9 +814,11 @@ class MaterialProyecto(models.AbstractModel):
         # Lo pedido y lo ya entregado para esta máquina: no se entrega de más.
         pedido, entregado = defaultdict(float), defaultdict(float)
         if sub:
+            real = {n.rfq_line_ref: n.cantidad for n in env[NEC].sudo().search([
+                ('proyecto_id', '=', proyecto.id), ('subpartida_id', '=', sub.id)]) if n.rfq_line_ref}
             for rl in env[RFQ_LINE].sudo().search([
                     ('x_rfq_id.x_studio_proyecto', '=', proyecto.id), ('x_componente', '=', sub.id)]):
-                pedido[rl[F_RFQ_PROD].id] += rl.x_studio_cantidad or 0
+                pedido[rl[F_RFQ_PROD].id] += real.get(rl.id, rl.x_studio_cantidad or 0)
             for mv in env['stock.move'].sudo().search([
                     ('state', '=', 'done'), ('ferba_subpartida_id', '=', sub.id),
                     ('location_id', 'child_of', origen.id)]):

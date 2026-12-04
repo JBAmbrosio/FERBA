@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="ferba_product_template_form_pieza" model="ir.ui.view">
+        <field name="name">product.template.form.ferba.pieza</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='purchase']" position="inside">
+                <group name="ferba_pieza" string="Pieza completa (material por proyecto)">
+                    <group>
+                        <label for="ferba_pieza_largo"/>
+                        <div class="o_row">
+                            <field name="ferba_pieza_largo" class="oe_inline"/>
+                            <field name="ferba_pieza_unidad" class="oe_inline" nolabel="1"/>
+                        </div>
+                        <field name="ferba_multiplo_compra"/>
+                    </group>
+                </group>
+            </xpath>
+        </field>
+    </record>
+</odoo>
