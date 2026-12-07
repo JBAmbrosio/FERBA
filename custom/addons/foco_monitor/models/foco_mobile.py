@@ -818,6 +818,8 @@ class FocoMobileDevice(models.Model):
                 'parent_id': c.parent_id.id if c.parent_id else 0,
                 'zona': c.foco_zona or '', 'cultivo': c.foco_cultivo or '',
                 'phone': c.phone or '', 'estatus': c.foco_estatus or 'prospecto',
+                # El color con el que el vendedor marco el pin (29.66.0).
+                'color': c.foco_color_id.clave or '',
                 # Zona por ESTADO (pestana Mapa): el codigo empata con el de los
                 # poligonos que viajan en el APK (assets/mx_estados.json).
                 'estado': c.foco_estado_id.name or '',

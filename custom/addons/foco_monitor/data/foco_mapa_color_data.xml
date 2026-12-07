@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- La paleta del mapa de clientes. Fija: seis tonos que se distinguen sobre
+         el mapa (calles y satelite) y entre si. Las tres primeras notas son las
+         que pidio el vendedor; los demas colores nacen sin nota. Todas se editan
+         desde el telefono. noupdate: una actualizacion no pisa lo que escribieron. -->
+    <record id="mapa_color_rojo" model="foco.mapa.color">
+        <field name="name">Rojo</field>
+        <field name="clave">rojo</field>
+        <field name="color">#E5484D</field>
+        <field name="sequence">10</field>
+        <field name="nota">No visitado</field>
+    </record>
+    <record id="mapa_color_verde" model="foco.mapa.color">
+        <field name="name">Verde</field>
+        <field name="clave">verde</field>
+        <field name="color">#12A150</field>
+        <field name="sequence">20</field>
+        <field name="nota">Visitado y contactado</field>
+    </record>
+    <record id="mapa_color_amarillo" model="foco.mapa.color">
+        <field name="name">Amarillo</field>
+        <field name="clave">amarillo</field>
+        <field name="color">#F2B400</field>
+        <field name="sequence">30</field>
+        <field name="nota">Visitado, sin contacto</field>
+    </record>
+    <record id="mapa_color_azul" model="foco.mapa.color">
+        <field name="name">Azul</field>
+        <field name="clave">azul</field>
+        <field name="color">#2F6FED</field>
+        <field name="sequence">40</field>
+    </record>
+    <record id="mapa_color_morado" model="foco.mapa.color">
+        <field name="name">Morado</field>
+        <field name="clave">morado</field>
+        <field name="color">#8B5CF6</field>
+        <field name="sequence">50</field>
+    </record>
+    <record id="mapa_color_naranja" model="foco.mapa.color">
+        <field name="name">Naranja</field>
+        <field name="clave">naranja</field>
+        <field name="color">#F97316</field>
+        <field name="sequence">60</field>
+    </record>
+</odoo>

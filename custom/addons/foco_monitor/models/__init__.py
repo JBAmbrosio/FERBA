@@ -60,3 +60,6 @@ from . import foco_mobile_mdm
 # Notas de las visitas de vuelta en el telefono (29.65.0): extiende foco.visita y
 # foco.mobile.device y usa la bitacora de clientes, asi que va al final.
 from . import foco_visita_notas
+# Colores del mapa (29.66.0): extiende res.partner y foco.mobile.device y usa la
+# bitacora de clientes.
+from . import foco_mapa_color
