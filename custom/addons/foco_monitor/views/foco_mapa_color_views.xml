@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Colores del mapa de clientes: la paleta es fija; aqui se ve y se corrige
+         la nota de cada color (los vendedores la escriben desde el telefono). -->
+    <record id="foco_mapa_color_list" model="ir.ui.view">
+        <field name="name">foco.mapa.color.list</field>
+        <field name="model">foco.mapa.color</field>
+        <field name="arch" type="xml">
+            <list create="0" delete="0" editable="bottom">
+                <field name="sequence" widget="handle"/>
+                <field name="name" readonly="1"/>
+                <field name="color" widget="color" readonly="1"/>
+                <field name="nota"/>
+                <field name="cliente_count"/>
+                <field name="nota_user_id" optional="show"/>
+                <field name="nota_fecha" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="foco_mapa_color_action" model="ir.actions.act_window">
+        <field name="name">Colores del mapa</field>
+        <field name="res_model">foco.mapa.color</field>
+        <field name="view_mode">list</field>
+    </record>
+
+    <menuitem id="menu_foco_mapa_color" name="Colores del mapa"
+              parent="menu_foco_sec_ventas" action="foco_mapa_color_action"
+              sequence="13"
+              groups="foco_monitor.group_foco_manager"/>
+
+    <!-- El color del pin en la ficha y en la lista de clientes de ventas. -->
+    <record id="view_partner_form_foco_color" model="ir.ui.view">
+        <field name="name">res.partner.form.foco.color</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="foco_monitor.view_partner_form_foco_ventas"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='foco_estatus']" position="after">
+                <field name="foco_color_id" options="{'no_create': True, 'no_open': True}"/>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="view_partner_list_foco_color" model="ir.ui.view">
+        <field name="name">res.partner.list.foco.color</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="foco_monitor.view_partner_list_foco_ventas"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='foco_estatus']" position="after">
+                <field name="foco_color_id" optional="show"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

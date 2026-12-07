@@ -29,6 +29,8 @@ ACCIONES = [
     ('telefono', 'Cambio de teléfono'),
     ('pin', 'Cambio de pin'),
     ('visita_nota', 'Edición de nota de visita'),
+    ('color', 'Color en el mapa'),
+    ('color_nota', 'Nota de un color del mapa'),
 ]
 
 

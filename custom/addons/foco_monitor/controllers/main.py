@@ -1052,7 +1052,9 @@ class FocoController(http.Controller):
         if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
         return request.make_json_response(
-            {'ok': True, 'clientes': dev.sudo().clientes_para()})
+            {'ok': True, 'clientes': dev.sudo().clientes_para(),
+             # la paleta del mapa con la nota de cada color (29.66.0)
+             'colores': dev.sudo().colores_mapa()})
 
     # ---- ventas en el celular: buscar y enviar cotizaciones (15-oct-2026) ----
     # Todo corre con el usuario de Odoo del vendedor (ver foco.mobile.device):
@@ -1238,6 +1240,24 @@ class FocoController(http.Controller):
         """El vendedor corrige la nota de una visita suya."""
         res, error = self._ventas(lambda dev, data: dev.editar_nota_visita(
             data.get('visita_id'), data.get('nota')))
+        return error or request.make_json_response(res)
+
+    # ---- colores del mapa (29.66.0): el vendedor pinta el pin y anota el color ----
+    @http.route('/foco/mobile/cliente_color', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_cliente_color(self, **kw):
+        """Pinta el pin de un cliente con un color de la paleta (`color` vacio =
+        quitarselo)."""
+        res, error = self._ventas(lambda dev, data: dev.cliente_color(
+            data.get('partner_id'), data.get('color') or ''))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/color_nota', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_color_nota(self, **kw):
+        """La nota de un color: lo que quiere decir en el mapa. Es de todos."""
+        res, error = self._ventas(lambda dev, data: dev.color_nota(
+            data.get('color'), data.get('nota') or ''))
         return error or request.make_json_response(res)
 
     @http.route('/foco/mobile/editar_ubicacion', type='http', auth='public',
