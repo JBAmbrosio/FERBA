@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_order_form_ferba_material" model="ir.ui.view">
+        <field name="name">sale.order.form.ferba.material</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_ferba_material" type="object" class="oe_stat_button"
+                        icon="fa-folder-open-o" invisible="state == 'cancel'"
+                        help="Proyecto del pedido y todo lo ligado: requisiciones, compras, recepciones y entregas a taller">
+                    <div class="o_stat_info">
+                        <span class="o_stat_value" invisible="not ferba_proyecto_clave"><field name="ferba_proyecto_clave"/></span>
+                        <span class="o_stat_value" invisible="ferba_proyecto_clave"><field name="ferba_requisiciones"/></span>
+                        <span class="o_stat_text" invisible="not ferba_proyecto_clave">Proyecto</span>
+                        <span class="o_stat_text" invisible="ferba_proyecto_clave">Requisiciones</span>
+                    </div>
+                </button>
+                <button name="action_ferba_pedir" type="object" class="oe_stat_button"
+                        icon="fa-plus-square-o" invisible="state == 'cancel'"
+                        help="Pedir material a almacén para este pedido">
+                    <div class="o_stat_info">
+                        <span class="o_stat_text">Pedir</span>
+                        <span class="o_stat_text">material</span>
+                    </div>
+                </button>
+            </xpath>
+        </field>
+    </record>
+</odoo>

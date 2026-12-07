@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ferba_material_necesidad_user,ferba.material.necesidad usuario,model_ferba_material_necesidad,base.group_user,1,0,0,0
+access_ferba_material_necesidad_admin,ferba.material.necesidad admin,model_ferba_material_necesidad,base.group_system,1,1,1,1
+access_ferba_material_envio_user,ferba.material.envio usuario,model_ferba_material_envio,base.group_user,1,0,0,0
+access_ferba_material_envio_admin,ferba.material.envio admin,model_ferba_material_envio,base.group_system,1,1,1,1
