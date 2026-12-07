@@ -1023,7 +1023,9 @@ class FocoController(http.Controller):
         if not dev and info.get('android_id'):
             dev = Dev.search([('android_id', '=', info['android_id'])], limit=1)
         vals = {'employee_id': inv.employee_id.id, 'last_seen': fields.Datetime.now(),
-                'removed': False, 'removed_at': False, 'removed_reason': False}
+                'removed': False, 'removed_at': False, 'removed_reason': False,
+                # La app de clientes (sin monitoreo) se declara al darse de alta.
+                'solo_clientes': info.get('variante') == 'clientes'}
         for k_in, k_field in (('name', 'name'), ('android_id', 'android_id'),
                               ('phone', 'phone_number'), ('os', 'os_version'),
                               ('app_version', 'app_version')):
@@ -1040,7 +1042,8 @@ class FocoController(http.Controller):
         return request.make_json_response({
             'ok': True, 'api_key': dev.api_key,
             'employee': inv.employee_id.name, 'config': s.mobile_config(),
-            'politica': dev.sudo()._politica_agente()})
+            'solo_clientes': dev.sudo().solo_clientes,
+            'politica': {} if dev.sudo().solo_clientes else dev.sudo()._politica_agente()})
 
     @http.route('/foco/mobile/clientes', type='http', auth='public',
                 methods=['POST'], csrf=False)
@@ -1093,7 +1096,8 @@ class FocoController(http.Controller):
                 methods=['POST'], csrf=False)
     def mobile_cotizaciones(self, **kw):
         res, error = self._ventas(lambda dev, data: dev.cotizaciones_para(
-            partner_id=data.get('partner_id'), q=data.get('q') or ''))
+            partner_id=data.get('partner_id'), q=data.get('q') or '',
+            por_aprobar=bool(data.get('por_aprobar'))))
         return error or request.make_json_response(res)
 
     @http.route('/foco/mobile/cotizacion_pdf', type='http', auth='public',
@@ -1148,6 +1152,19 @@ class FocoController(http.Controller):
                 methods=['POST'], csrf=False)
     def mobile_cotizacion_revision(self, **kw):
         res, error = self._ventas(lambda dev, data: dev.cotizacion_revision(data.get('id')))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/cotizacion_aprobar', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_cotizacion_aprobar(self, **kw):
+        res, error = self._ventas(lambda dev, data: dev.cotizacion_aprobar(data.get('id')))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/cotizacion_rechazar', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_cotizacion_rechazar(self, **kw):
+        res, error = self._ventas(lambda dev, data: dev.cotizacion_rechazar(
+            data.get('id'), data.get('motivo')))
         return error or request.make_json_response(res)
 
     @http.route('/foco/mobile/cliente_telefono', type='http', auth='public',
@@ -1432,6 +1449,8 @@ class FocoController(http.Controller):
         dev = self._auth_mobile()
         if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
+        if dev.sudo().solo_clientes:   # la app de clientes no graba
+            return request.make_json_response({'error': 'solo_clientes'}, status=403)
         h = request.httprequest.headers
         uuid = h.get('X-Visita-Uuid') or ''
         name = h.get('X-Audio-Name') or 'visita.m4a'
@@ -1454,6 +1473,8 @@ class FocoController(http.Controller):
         dev = self._auth_mobile()
         if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
+        if dev.sudo().solo_clientes:   # la app de clientes no graba
+            return request.make_json_response({'error': 'solo_clientes'}, status=403)
         h = request.httprequest.headers
         uuid = h.get('X-Llamada-Uuid') or ''
         name = h.get('X-Audio-Name') or 'llamada.wav'
@@ -1575,6 +1596,8 @@ class FocoController(http.Controller):
         data = self._body()
         if data is None:
             return request.make_json_response({'error': 'bad_json'}, status=400)
+        if dev.sudo().solo_clientes:
+            return request.make_json_response({'error': 'solo_clientes'}, status=403)
         cid = request.env['foco.mobile.capture'].sudo().registrar(dev, data)
         return request.make_json_response({'ok': True, 'id': cid})
 
@@ -1587,6 +1610,20 @@ class FocoController(http.Controller):
         data = self._body()
         if data is None:
             return request.make_json_response({'error': 'bad_json'}, status=400)
+        # App de clientes: solo se anota que sigue viva y su version. Lo demas
+        # -ubicacion, uso, llamadas, salud- NO se guarda aunque llegara, y no se
+        # le manda politica, ordenes ni capturas.
+        if dev.sudo().solo_clientes:
+            meta = data.get('device') or {}
+            dvals = {'last_seen': fields.Datetime.now(),
+                     'removed': False, 'removed_at': False, 'removed_reason': False}
+            for k_in, k_field in (('os', 'os_version'), ('app_version', 'app_version')):
+                if meta.get(k_in):
+                    dvals[k_field] = meta[k_in]
+            dev.sudo().write(dvals)
+            return request.make_json_response(
+                {'ok': True, 'stored': False, 'solo_clientes': True})
+
         s = request.env['foco.settings'].sudo().get_settings()
 
         # Metadatos del equipo: se guardan aunque el monitoreo este apagado

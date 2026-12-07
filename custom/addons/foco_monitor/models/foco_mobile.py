@@ -120,6 +120,17 @@ class FocoMobileDevice(models.Model):
         help='Clave con la que el telefono se autentica. Una por dispositivo.')
     last_seen = fields.Datetime(string='Ultima señal', readonly=True)
 
+    # App de CLIENTES (7-dic-2026): la misma app compilada aparte, sin nada de
+    # monitoreo, para quien usa su propio telefono (no es de la empresa ni se
+    # gestiona). Lo declara la app al darse de alta. Un equipo asi no manda ni se
+    # le guarda ubicacion, uso de apps, llamadas ni capturas; no recibe politica
+    # ni ordenes a distancia y no sale en el tablero de la flota.
+    solo_clientes = fields.Boolean(
+        string='App de clientes (sin monitoreo)', default=False, tracking=True,
+        help='Este telefono usa la app de clientes: mapa, cartera, visitas y '
+             'cotizaciones. No se mide ni se gestiona: no manda ubicacion, uso de '
+             'apps, llamadas ni capturas, y no aparece en el tablero de la flota.')
+
     # Retiro / manipulacion. El telefono avisa (ultimo aliento al desactivar su
     # administrador) cuando lo estan quitando. Sin eso, un equipo que se calla
     # podria estar apagado o desinstalado y no se distinguiria; con esto, el
@@ -414,7 +425,8 @@ class FocoMobileDevice(models.Model):
         pt1, pt2 = self._limites_utc(p1, p2, zona)
         ahora = fields.Datetime.now()
 
-        devices = self.search([])
+        # La app de clientes no se mide: no entra al tablero de la flota.
+        devices = self.search([('solo_clientes', '=', False)])
         dev_ids = devices.ids
         emp_ids = devices.mapped('employee_id').ids
         registradas = set(App.registradas())
@@ -881,7 +893,7 @@ class FocoMobileDevice(models.Model):
                              raise_if_not_found=False)
         return bool(grupo) and grupo in user.all_group_ids
 
-    def cotizaciones_para(self, partner_id=None, q='', limite=60):
+    def cotizaciones_para(self, partner_id=None, q='', limite=60, por_aprobar=False):
         """Las cotizaciones que el vendedor de este telefono ve en Odoo."""
         self.ensure_one()
         user = self._vendedor()
@@ -894,6 +906,14 @@ class FocoMobileDevice(models.Model):
         # las etiquetas (Cotizacion, Pedido de venta...) en el idioma del vendedor
         SO = self.env['sale.order'].with_user(user).with_context(lang=user.lang or 'es_MX')
         dom = [('state', '!=', 'cancel')]
+        # Quien aprueba (7-dic-2026): le salen las que esperan su respuesta y, con
+        # `por_aprobar`, solo esas. Es su grupo de Odoo el que manda, no el telefono.
+        aprobador = 'aprobacion_state' in SO._fields and self._es_aprobador(user)
+        if por_aprobar:
+            if not aprobador:
+                return {'ok': True, 'cotizaciones': [], 'vendedor': user.name,
+                        'aprobador': False, 'por_aprobar': 0}
+            dom += [('aprobacion_state', '=', 'revision'), ('state', 'in', ('draft', 'sent'))]
         if partner_id:
             cliente = self.env['res.partner'].sudo().browse(int(partner_id)).exists()
             if not cliente:
@@ -926,7 +946,19 @@ class FocoMobileDevice(models.Model):
                 'motivo_rechazo': (o.aprobacion_motivo or '') if aprob == 'rechazada' else '',
                 'puede_enviar': not bloqueada,
                 # el mismo boton «Enviar a revision» de Odoo: sin revisar o rechazada
-                'puede_revision': bloqueada and aprob in ('sin', 'rechazada'),
+                'puede_revision': bloqueada and aprob in ('sin', 'rechazada') and not aprobador,
+                # los mismos botones «Aprobar» y «Rechazar» de Odoo, solo al aprobador
+                'puede_aprobar': bool(aprobador and bloqueada),
+                'puede_rechazar': bool(aprobador and bloqueada and aprob in ('sin', 'revision')),
+                'solicitante': (o.aprobacion_solicitante_id.name or '') if aprob == 'revision' else '',
+                # lo que va a aprobar, renglon por renglon (solo al aprobador)
+                'lineas': [{
+                    'producto': l.product_id.display_name or l.name or '',
+                    'cantidad': l.product_uom_qty,
+                    'precio': l.price_unit,
+                    'descuento': l.discount,
+                    'importe': l.price_subtotal,
+                } for l in productos[:40]] if aprobador and bloqueada else [],
                 'cliente': o.partner_id.display_name or '',
                 'cliente_id': o.partner_id.commercial_partner_id.id,
                 'correo': o.partner_id.email or '',
@@ -937,7 +969,12 @@ class FocoMobileDevice(models.Model):
                 'n_lineas': len(productos),
                 'url': '%s/odoo/sales/%d' % (o.get_base_url(), o.id),
             })
-        return {'ok': True, 'cotizaciones': filas, 'vendedor': user.name}
+        pendientes = 0
+        if aprobador:
+            pendientes = SO.search_count(
+                [('aprobacion_state', '=', 'revision'), ('state', 'in', ('draft', 'sent'))])
+        return {'ok': True, 'cotizaciones': filas, 'vendedor': user.name,
+                'aprobador': bool(aprobador), 'por_aprobar': pendientes}
 
     def _orden_del_vendedor(self, order_id):
         user = self._vendedor()
@@ -1753,6 +1790,31 @@ class FocoMobileDevice(models.Model):
         orden.action_enviar_revision()
         return {'ok': True, 'mensaje': 'Mandaste %s a revisión. Cuando la aprueben te llega '
                                       'un chat y ya la puedes enviar.' % orden.name}
+
+    def cotizacion_aprobar(self, order_id):
+        """El boton «Aprobar» de Odoo desde el telefono, con el usuario de quien
+        aprueba: si no esta entre los aprobadores, Odoo lo dice y no pasa."""
+        self.ensure_one()
+        orden, user = self._orden_del_vendedor(order_id)
+        if not hasattr(orden, 'action_aprobar'):
+            raise UserError('La aprobación de cotizaciones no está instalada en Odoo.')
+        orden.action_aprobar()
+        return {'ok': True, 'mensaje': 'Aprobaste %s. A %s le llega el aviso por chat.'
+                                      % (orden.name, orden.user_id.name or 'el vendedor')}
+
+    def cotizacion_rechazar(self, order_id, motivo):
+        """El boton «Rechazar» de Odoo desde el telefono: el motivo es obligatorio,
+        es lo que le llega al vendedor."""
+        self.ensure_one()
+        orden, user = self._orden_del_vendedor(order_id)
+        if not hasattr(orden, '_ferba_rechazar'):
+            raise UserError('La aprobación de cotizaciones no está instalada en Odoo.')
+        orden._ferba_solo_aprobadores()
+        if orden.state not in ('draft', 'sent') or orden.aprobacion_state not in ('sin', 'revision'):
+            raise UserError('La cotización %s no está pendiente de aprobación.' % orden.name)
+        orden._ferba_rechazar(motivo)
+        return {'ok': True, 'mensaje': 'Rechazaste %s. A %s le llega el motivo por chat.'
+                                      % (orden.name, orden.user_id.name or 'el vendedor')}
 
     def registrar_visitas(self, visitas):
         """Crea foco.visita desde el telefono (check-in del boton 'Llegue').
