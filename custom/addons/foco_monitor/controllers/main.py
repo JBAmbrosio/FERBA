@@ -1023,7 +1023,9 @@ class FocoController(http.Controller):
         if not dev and info.get('android_id'):
             dev = Dev.search([('android_id', '=', info['android_id'])], limit=1)
         vals = {'employee_id': inv.employee_id.id, 'last_seen': fields.Datetime.now(),
-                'removed': False, 'removed_at': False, 'removed_reason': False}
+                'removed': False, 'removed_at': False, 'removed_reason': False,
+                # La app de clientes (sin monitoreo) se declara al darse de alta.
+                'solo_clientes': info.get('variante') == 'clientes'}
         for k_in, k_field in (('name', 'name'), ('android_id', 'android_id'),
                               ('phone', 'phone_number'), ('os', 'os_version'),
                               ('app_version', 'app_version')):
@@ -1040,7 +1042,8 @@ class FocoController(http.Controller):
         return request.make_json_response({
             'ok': True, 'api_key': dev.api_key,
             'employee': inv.employee_id.name, 'config': s.mobile_config(),
-            'politica': dev.sudo()._politica_agente()})
+            'solo_clientes': dev.sudo().solo_clientes,
+            'politica': {} if dev.sudo().solo_clientes else dev.sudo()._politica_agente()})
 
     @http.route('/foco/mobile/clientes', type='http', auth='public',
                 methods=['POST'], csrf=False)
@@ -1052,7 +1055,9 @@ class FocoController(http.Controller):
         if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
         return request.make_json_response(
-            {'ok': True, 'clientes': dev.sudo().clientes_para()})
+            {'ok': True, 'clientes': dev.sudo().clientes_para(),
+             # la paleta del mapa con la nota de cada color (29.66.0)
+             'colores': dev.sudo().colores_mapa()})
 
     # ---- ventas en el celular: buscar y enviar cotizaciones (15-oct-2026) ----
     # Todo corre con el usuario de Odoo del vendedor (ver foco.mobile.device):
@@ -1091,7 +1096,8 @@ class FocoController(http.Controller):
                 methods=['POST'], csrf=False)
     def mobile_cotizaciones(self, **kw):
         res, error = self._ventas(lambda dev, data: dev.cotizaciones_para(
-            partner_id=data.get('partner_id'), q=data.get('q') or ''))
+            partner_id=data.get('partner_id'), q=data.get('q') or '',
+            por_aprobar=bool(data.get('por_aprobar'))))
         return error or request.make_json_response(res)
 
     @http.route('/foco/mobile/cotizacion_pdf', type='http', auth='public',
@@ -1148,6 +1154,19 @@ class FocoController(http.Controller):
         res, error = self._ventas(lambda dev, data: dev.cotizacion_revision(data.get('id')))
         return error or request.make_json_response(res)
 
+    @http.route('/foco/mobile/cotizacion_aprobar', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_cotizacion_aprobar(self, **kw):
+        res, error = self._ventas(lambda dev, data: dev.cotizacion_aprobar(data.get('id')))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/cotizacion_rechazar', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_cotizacion_rechazar(self, **kw):
+        res, error = self._ventas(lambda dev, data: dev.cotizacion_rechazar(
+            data.get('id'), data.get('motivo')))
+        return error or request.make_json_response(res)
+
     @http.route('/foco/mobile/cliente_telefono', type='http', auth='public',
                 methods=['POST'], csrf=False)
     def mobile_cliente_telefono(self, **kw):
@@ -1178,7 +1197,84 @@ class FocoController(http.Controller):
             data.get('telefono') or '', data.get('accuracy') or 0.0,
             parent_id=data.get('parent_id') or None,
             tipo_ubicacion=data.get('tipo_ubicacion') or None,
-            nota=data.get('nota'), foto=data.get('foto')))
+            nota=data.get('nota'), foto=data.get('foto'),
+            contacto_nombre=data.get('contacto_nombre') or '',
+            contacto_puesto=data.get('contacto_puesto') or ''))
+        return error or request.make_json_response(res)
+
+    # ---- clientes desde el telefono: editar, contactos y eliminar (29.64.0) ----
+    # Todos los vendedores pueden; cada cambio queda en foco.cliente.bitacora.
+    @http.route('/foco/mobile/editar_cliente', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_editar_cliente(self, **kw):
+        """Corrige el nombre de la empresa."""
+        res, error = self._ventas(lambda dev, data: dev.editar_cliente(
+            data.get('partner_id'), data.get('nombre')))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/guardar_contacto', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_guardar_contacto(self, **kw):
+        """Agrega un contacto a la empresa o edita uno (con `contacto_id`)."""
+        res, error = self._ventas(lambda dev, data: dev.guardar_contacto(
+            data.get('partner_id'), contacto_id=data.get('contacto_id') or None,
+            nombre=data.get('nombre') or '', puesto=data.get('puesto') or '',
+            numero=data.get('numero') or ''))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/borrar_contacto', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_borrar_contacto(self, **kw):
+        """Quita (archiva) un contacto de la empresa."""
+        res, error = self._ventas(lambda dev, data: dev.borrar_contacto(
+            data.get('partner_id'), data.get('contacto_id')))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/borrar_cliente', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_borrar_cliente(self, **kw):
+        """Elimina (archiva, reversible) un cliente con sus ubicaciones y contactos."""
+        res, error = self._ventas(lambda dev, data: dev.borrar_cliente(
+            data.get('partner_id')))
+        return error or request.make_json_response(res)
+
+    # ---- notas de las visitas de vuelta en el telefono (29.65.0) ----
+    # Todos ven las de todos; cada quien edita las suyas (queda en bitacora).
+    @http.route('/foco/mobile/notas_visitas', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_notas_visitas(self, **kw):
+        """Historial de visitas de un cliente (`partner_id`) o las notas de
+        todos / del vendedor, con busqueda y paginas."""
+        res, error = self._ventas(lambda dev, data: dev.notas_visitas(
+            partner_id=data.get('partner_id') or None, q=data.get('q') or '',
+            solo_mias=bool(data.get('solo_mias')), con_nota=bool(data.get('con_nota')),
+            limit=data.get('limit') or 60, offset=data.get('offset') or 0))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/editar_nota_visita', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_editar_nota_visita(self, **kw):
+        """El vendedor corrige la nota de una visita suya."""
+        res, error = self._ventas(lambda dev, data: dev.editar_nota_visita(
+            data.get('visita_id'), data.get('nota')))
+        return error or request.make_json_response(res)
+
+    # ---- colores del mapa (29.66.0): el vendedor pinta el pin y anota el color ----
+    @http.route('/foco/mobile/cliente_color', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_cliente_color(self, **kw):
+        """Pinta el pin de un cliente con un color de la paleta (`color` vacio =
+        quitarselo)."""
+        res, error = self._ventas(lambda dev, data: dev.cliente_color(
+            data.get('partner_id'), data.get('color') or ''))
+        return error or request.make_json_response(res)
+
+    @http.route('/foco/mobile/color_nota', type='http', auth='public',
+                methods=['POST'], csrf=False)
+    def mobile_color_nota(self, **kw):
+        """La nota de un color: lo que quiere decir en el mapa. Es de todos."""
+        res, error = self._ventas(lambda dev, data: dev.color_nota(
+            data.get('color'), data.get('nota') or ''))
         return error or request.make_json_response(res)
 
     @http.route('/foco/mobile/editar_ubicacion', type='http', auth='public',
@@ -1353,6 +1449,8 @@ class FocoController(http.Controller):
         dev = self._auth_mobile()
         if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
+        if dev.sudo().solo_clientes:   # la app de clientes no graba
+            return request.make_json_response({'error': 'solo_clientes'}, status=403)
         h = request.httprequest.headers
         uuid = h.get('X-Visita-Uuid') or ''
         name = h.get('X-Audio-Name') or 'visita.m4a'
@@ -1375,6 +1473,8 @@ class FocoController(http.Controller):
         dev = self._auth_mobile()
         if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
+        if dev.sudo().solo_clientes:   # la app de clientes no graba
+            return request.make_json_response({'error': 'solo_clientes'}, status=403)
         h = request.httprequest.headers
         uuid = h.get('X-Llamada-Uuid') or ''
         name = h.get('X-Audio-Name') or 'llamada.wav'
@@ -1496,6 +1596,8 @@ class FocoController(http.Controller):
         data = self._body()
         if data is None:
             return request.make_json_response({'error': 'bad_json'}, status=400)
+        if dev.sudo().solo_clientes:
+            return request.make_json_response({'error': 'solo_clientes'}, status=403)
         cid = request.env['foco.mobile.capture'].sudo().registrar(dev, data)
         return request.make_json_response({'ok': True, 'id': cid})
 
@@ -1508,6 +1610,20 @@ class FocoController(http.Controller):
         data = self._body()
         if data is None:
             return request.make_json_response({'error': 'bad_json'}, status=400)
+        # App de clientes: solo se anota que sigue viva y su version. Lo demas
+        # -ubicacion, uso, llamadas, salud- NO se guarda aunque llegara, y no se
+        # le manda politica, ordenes ni capturas.
+        if dev.sudo().solo_clientes:
+            meta = data.get('device') or {}
+            dvals = {'last_seen': fields.Datetime.now(),
+                     'removed': False, 'removed_at': False, 'removed_reason': False}
+            for k_in, k_field in (('os', 'os_version'), ('app_version', 'app_version')):
+                if meta.get(k_in):
+                    dvals[k_field] = meta[k_in]
+            dev.sudo().write(dvals)
+            return request.make_json_response(
+                {'ok': True, 'stored': False, 'solo_clientes': True})
+
         s = request.env['foco.settings'].sudo().get_settings()
 
         # Metadatos del equipo: se guardan aunque el monitoreo este apagado
@@ -1541,6 +1657,11 @@ class FocoController(http.Controller):
         # y deje de pedirse en este mismo ciclo.
         request.env['foco.mobile.app.request'].sudo().aplicar_play_hechos(
             data.get('play_hechos') or [])
+
+        # Resultados de las instalaciones SILENCIOSAS por APK (Instalador): la
+        # versión que de verdad quedó instalada (WhatsApp y demás apps empujadas
+        # por APK). Actualiza el inventario del teléfono para ver la flota al día.
+        dev.sudo()._aplicar_instalar_hechos(data.get('instalar_hechos') or [])
 
         # Las solicitudes de apps y su respuesta viajan en CADA envio, con o
         # sin monitoreo: pedir una app no es un dato medido de la persona, es

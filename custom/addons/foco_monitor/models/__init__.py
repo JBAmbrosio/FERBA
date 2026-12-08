@@ -14,6 +14,9 @@ from . import foco_command
 from . import foco_capture
 from . import foco_watch
 from . import foco_mobile
+# Clientes desde el telefono (contactos, edicion, baja) y su bitacora: extiende
+# foco.mobile.device, asi que va despues de foco_mobile.
+from . import foco_cliente_bitacora
 from . import foco_mobile_login
 from . import foco_ir_http
 from . import foco_app_token
@@ -54,3 +57,9 @@ from . import foco_viaticos
 # modulo no carga ("Failed to load registry").
 from . import foco_amapi
 from . import foco_mobile_mdm
+# Notas de las visitas de vuelta en el telefono (29.65.0): extiende foco.visita y
+# foco.mobile.device y usa la bitacora de clientes, asi que va al final.
+from . import foco_visita_notas
+# Colores del mapa (29.66.0): extiende res.partner y foco.mobile.device y usa la
+# bitacora de clientes.
+from . import foco_mapa_color

@@ -931,6 +931,18 @@ class FocoSettings(models.Model):
              'a estos minutos. Corto a proposito: es la seguridad real, no el '
              'codigo de teclas.')
 
+    # ---- app de CLIENTES (7-dic-2026) ------------------------------------
+    # Otra app (otro paquete), sin monitoreo, para quien usa su propio telefono.
+    # Se actualiza por la misma ruta que la de la flota, pero con SU archivo: un
+    # telefono con la app de clientes nunca baja el APK de la flota ni al reves.
+    clientes_apk = fields.Binary(
+        string='App de clientes (APK)',
+        help='El .apk de la app de clientes (sin monitoreo). Los telefonos que la '
+             'usan avisan cuando hay una version nueva y la persona la instala.')
+    clientes_apk_name = fields.Char(string='Nombre del APK de clientes', default='ferba-clientes.apk')
+    clientes_apk_version_name = fields.Char(string='Version de la app de clientes')
+    clientes_apk_version_code = fields.Integer(string='Codigo de version (clientes)')
+
     def mobile_apk_ready(self):
         """True si hay un APK publicado para repartir (es de la plataforma)."""
         return bool(self.get_settings_global().mobile_apk)
@@ -1115,6 +1127,8 @@ class FocoSettings(models.Model):
         'agent_autoupdate', 'installer_sha256', 'installer_size', 'installer_uploaded_at',
         'mobile_apk', 'mobile_apk_name', 'mobile_apk_version_name', 'mobile_apk_version_code',
         'mobile_apk_token_minutes', 'mobile_stub_apk', 'mobile_stub_apk_name',
+        'clientes_apk', 'clientes_apk_name', 'clientes_apk_version_name',
+        'clientes_apk_version_code',
         'mobile_stub_apk_version_code',
         'amapi_enterprise', 'amapi_enterprise_display', 'amapi_signup_name',
         'amapi_ultima_sync', 'amapi_ultimo_error',

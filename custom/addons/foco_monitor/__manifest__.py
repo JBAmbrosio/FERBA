@@ -1,6 +1,6 @@
 {
     'name': 'Foco - Monitor de Productividad',
-    'version': '19.0.29.62.0',
+    'version': '19.0.29.67.0',
     'summary': 'Mide el uso real de aplicaciones (primer plano vs segundo plano) '
                'por empleado, con control remoto de equipos.',
     'description': """
@@ -33,6 +33,7 @@ mide el tiempo activo (con input) vs inactivo, y lo envia a Odoo.
         'data/foco_mail_data.xml',
         'data/foco_bloqueo_data.xml',
         'data/foco_visita_data.xml',
+        'data/foco_mapa_color_data.xml',
         'data/foco_llamada_data.xml',
         'data/foco_invite_action.xml',
         'data/foco_call_review_data.xml',
@@ -78,6 +79,8 @@ mide el tiempo activo (con input) vs inactivo, y lo envia a Odoo.
         'views/foco_sinact_action.xml',
         'views/foco_rrhh_action.xml',
         'views/foco_menus.xml',
+        'views/foco_cliente_bitacora_views.xml',
+        'views/foco_mapa_color_views.xml',
         'views/foco_soporte_views.xml',
         'data/foco_soporte_data.xml',
         'views/foco_mdm_views.xml',
