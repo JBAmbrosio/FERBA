@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Material por proyecto',
-    'version': '19.0.2.4.0',
+    'version': '19.0.2.4.1',
     'category': 'Inventory',
     'summary': 'Pedir, comprar, recibir y entregar el material de cada proyecto '
                'por máquina (subpartida), en una sola pantalla.',

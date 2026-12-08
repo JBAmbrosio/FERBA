@@ -490,7 +490,7 @@
                                     <t t-else="">Material pedido para el proyecto completo, como se hace hoy</t>
                                 </span>
                                 <span t-if="!m.pedido and !m.entregado" class="mp-maq-nums">Sin material pedido todavía</span>
-                                <span t-elif="m.tipo === 'refaccion' or d.hay_refacciones" class="mp-maq-nums"><b t-esc="q(m.pedido)"/> piezas de material pedidas</span>
+                                <span t-elif="m.tipo === 'refaccion' or d.hay_refacciones" class="mp-maq-nums"><t t-esc="pl(m.pedido, 'pieza de material pedida', 'piezas de material pedidas')"/></span>
                                 <span t-else="" class="mp-maq-avance">
                                     <span class="mp-bar"><span class="mp-bar-in mp-bar-verde" t-att-style="barra(m.entregado, m.pedido)"/></span>
                                     <span class="mp-maq-nums"><b t-esc="n(m.entregado)"/> de <b t-esc="n(m.pedido)"/> piezas entregadas</span>
@@ -551,11 +551,11 @@
                             <tr t-foreach="sal.lineas" t-as="l" t-key="l.move_id">
                                 <td><span class="mp-pieza" t-esc="l.nombre"/><span t-if="l.clave" class="mp-clave" t-esc="l.clave"/></td>
                                 <td class="num"><t t-esc="q(l.pedido)"/> <small t-esc="l.unidad"/></td>
-                                <td t-if="!sal.hecha" t-att-class="{'num': true, 'cero': !l.hay}"><span t-att-class="l.hay &lt; l.pedido ? 'mp-pend' : ''" t-esc="q(l.hay)"/></td>
+                                <td t-if="!sal.hecha" t-att-class="{'num': true, 'cero': l.controla and !l.hay}"><span t-if="l.controla" t-att-class="l.hay &lt; l.pedido ? 'mp-pend' : ''" t-esc="q(l.hay)"/><small t-else="">sin control de existencia</small></td>
                             </tr>
                         </tbody>
                     </table>
-                    <p t-if="!sal.hecha" class="mp-pie">Sale de <t t-esc="sal.origen"/>. Solo se puede sacar lo que Odoo tiene en esa ubicación.</p>
+                    <p t-if="!sal.hecha" class="mp-pie">Sale de <t t-esc="sal.origen"/>. De las piezas con control de existencia solo se puede sacar lo que Odoo tiene en esa ubicación.</p>
                 </div>
             </section>
 
@@ -661,7 +661,8 @@
                 <div t-foreach="state.modal.lineas" t-as="l" t-key="l.move_id" class="mp-linea">
                     <div class="mp-linea-txt">
                         <span class="mp-pieza" t-esc="l.nombre"/>
-                        <span class="mp-linea-sub">Vendido <b t-esc="q(l.pedido)"/> · En almacén <b t-esc="q(l.hay)"/><t t-if="l.hay &lt; l.pedido"> · no alcanza para todo</t></span>
+                        <span t-if="l.controla" class="mp-linea-sub">Vendido <b t-esc="q(l.pedido)"/> · En almacén <b t-esc="q(l.hay)"/><t t-if="l.hay &lt; l.pedido"> · no alcanza para todo</t></span>
+                        <span t-else="" class="mp-linea-sub">Vendido <b t-esc="q(l.pedido)"/> · sin control de existencia</span>
                     </div>
                     <div class="mp-paso">
                         <button t-on-click="() => this.paso(l, -1, l.tope)"><i class="fa fa-minus"/></button>

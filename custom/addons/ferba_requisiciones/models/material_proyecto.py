@@ -1041,7 +1041,10 @@ class MaterialProyecto(models.AbstractModel):
                     'move_id': m.id, 'product_id': m.product_id.id, 'nombre': m.product_id.name or '',
                     'clave': m.product_id.default_code or '', 'unidad': m.product_uom.name or '',
                     'pedido': m.quantity if hecha else m.product_uom_qty,
-                    'hay': 0 if hecha else hay.get(m.product_id.id, 0),
+                    # Las piezas sin control de existencia no tienen cuánto «hay»: salen sin tope.
+                    'controla': bool(m.product_id.is_storable),
+                    'hay': 0 if hecha else (hay.get(m.product_id.id, 0) if m.product_id.is_storable
+                                            else m.product_uom_qty),
                 } for m in movs],
             })
         return out
@@ -1086,8 +1089,9 @@ class MaterialProyecto(models.AbstractModel):
             if cant > m.product_uom_qty + 1e-6:
                 de_mas.append('%s: el pedido trae %s' % (m.product_id.display_name, self._num(m.product_uom_qty)))
             usado[m.product_id.id] += cant
+        controla = {p.id: p.is_storable for p in movs.mapped('product_id')}
         for pid, cant in usado.items():
-            if cant > hay.get(pid, 0) + 1e-6:
+            if controla.get(pid) and cant > hay.get(pid, 0) + 1e-6:
                 faltan.append('%s: salen %s y hay %s' % (
                     env['product.product'].sudo().browse(pid).display_name, self._num(cant), self._num(hay.get(pid, 0))))
         if de_mas:
