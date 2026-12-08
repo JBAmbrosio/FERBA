@@ -111,9 +111,19 @@ class FocoDistribucion(http.Controller):
     def app_latest(self, **kw):
         """Le dice al telefono cual es la ultima version publicada. El equipo
         compara con su versionCode y decide si se actualiza."""
-        if not self._auth_movil():
+        dev = self._auth_movil()
+        if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
         s = request.env['foco.settings'].sudo().get_settings_global()
+        # Cada app pregunta por SU archivo: la de clientes nunca ve el de la flota.
+        if dev.solo_clientes:
+            if not s.clientes_apk:
+                return request.make_json_response({'ok': True, 'version_code': 0})
+            return request.make_json_response({
+                'ok': True,
+                'version_code': s.clientes_apk_version_code or 0,
+                'version_name': s.clientes_apk_version_name or '',
+            })
         if not s.mobile_apk:
             return request.make_json_response({'ok': True, 'version_code': 0})
         return request.make_json_response({
@@ -126,13 +136,17 @@ class FocoDistribucion(http.Controller):
     def app_binario(self, **kw):
         """Sirve el APK al propio telefono para el auto-update (sin token: se
         autentica con su llave)."""
-        if not self._auth_movil():
+        dev = self._auth_movil()
+        if not dev:
             return request.make_json_response({'error': 'unauthorized'}, status=401)
         s = request.env['foco.settings'].sudo().get_settings_global()
-        if not s.mobile_apk:
+        if dev.solo_clientes:
+            apk, fn = s.clientes_apk, s.clientes_apk_name or 'ferba-clientes.apk'
+        else:
+            apk, fn = s.mobile_apk, s.mobile_apk_name or 'foco.apk'
+        if not apk:
             return request.not_found()
-        content = base64.b64decode(s.mobile_apk)
-        fn = s.mobile_apk_name or 'foco.apk'
+        content = base64.b64decode(apk)
         return request.make_response(content, headers=[
             ('Content-Type', 'application/vnd.android.package-archive'),
             ('Content-Disposition', 'attachment; filename="%s"' % fn),

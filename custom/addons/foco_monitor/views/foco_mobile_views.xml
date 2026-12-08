@@ -25,6 +25,7 @@
                 <field name="last_seen"/>
                 <field name="removed" string="Retirado" optional="show"/>
                 <field name="removed_at" optional="hide"/>
+                <field name="solo_clientes" string="App de clientes" optional="show"/>
             </list>
         </field>
     </record>
@@ -57,6 +58,7 @@
                         <group>
                             <field name="name"/>
                             <field name="employee_id"/>
+                            <field name="solo_clientes"/>
                             <field name="phone_number"/>
                             <field name="active"/>
                         </group>
@@ -136,6 +138,8 @@
                 <filter name="ubic_off" string="Ubicación apagada"
                         domain="[('health_location_on','=',False),('health_at','!=',False)]"/>
                 <filter name="retirados" string="Retirados" domain="[('removed','=',True)]"/>
+                <filter name="app_clientes" string="App de clientes" domain="[('solo_clientes','=',True)]"/>
+                <filter name="flota" string="Flota (monitoreados)" domain="[('solo_clientes','=',False)]"/>
                 <separator/>
                 <filter name="g_dep" string="Departamento" context="{'group_by': 'department_id'}"/>
                 <filter name="g_salud" string="Salud" context="{'group_by': 'health_status'}"/>
@@ -582,6 +586,18 @@
                             La huella se calcula al subir el archivo. Con
                             «se actualizan solos» apagado, el instalador solo sirve
                             para la descarga manual.
+                        </div>
+                    </group>
+                    <group string="App de clientes (APK, sin monitoreo)" invisible="not foco_es_principal">
+                        <field name="clientes_apk" filename="clientes_apk_name"/>
+                        <field name="clientes_apk_name"/>
+                        <field name="clientes_apk_version_name"/>
+                        <field name="clientes_apk_version_code"/>
+                        <div class="text-muted" colspan="2">
+                            La app de clientes es para quien usa su propio telefono:
+                            mapa, cartera, visitas y cotizaciones, sin medir nada.
+                            Es otro paquete: se sube aparte y solo la bajan los
+                            telefonos que la usan (avisa y la persona la instala).
                         </div>
                     </group>
                     <group string="App movil (APK) para repartir por QR" invisible="not foco_es_principal">
