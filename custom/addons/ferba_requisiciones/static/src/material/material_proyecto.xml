@@ -25,7 +25,7 @@
                     <span class="mp-accion-txt"><b>Pedir material</b><small>Para una máquina de un proyecto, paso a paso</small></span>
                     <i class="fa fa-angle-right"/>
                 </button>
-                <button class="mp-accion mp-accion-surtir" t-on-click="() => this.empezarSurtir()">
+                <button t-if="state.resumen.es_almacen" class="mp-accion mp-accion-surtir" t-on-click="() => this.empezarSurtir()">
                     <span class="mp-accion-ico"><i class="fa fa-archive"/></span>
                     <span class="mp-accion-txt"><b>Surtir (almacén)</b>
                         <small t-if="state.resumen.por_revisar"><t t-esc="pl(state.resumen.por_revisar, 'renglón espera', 'renglones esperan')"/> tu revisión</small>
@@ -68,7 +68,7 @@
         <div class="mp-entra mp-guia">
             <button class="mp-volver" t-on-click="() => this.atrasPedir()"><i class="fa fa-angle-left"/> <t t-if="w.paso &lt;= w.min and w.venta and state.origenVenta">Regresar al pedido <t t-esc="w.venta.folio"/></t><t t-elif="w.paso &lt;= w.min or w.paso === 5">Salir</t><t t-else="">Atrás</t></button>
             <ol t-if="w.paso &lt; 5" class="mp-pasos">
-                <li t-foreach="PASOS" t-as="ps" t-key="ps_index" t-att-class="{'hecho': w.paso > ps_index + 1, 'actual': w.paso === ps_index + 1}">
+                <li t-foreach="pasos" t-as="ps" t-key="ps_index" t-att-class="{'hecho': w.paso > ps_index + 1, 'actual': w.paso === ps_index + 1}">
                     <span><i t-if="w.paso > ps_index + 1" class="fa fa-check"/><t t-else="" t-esc="ps_index + 1"/></span><b t-esc="ps"/>
                 </li>
             </ol>
@@ -96,6 +96,22 @@
                     <button t-foreach="state.proyectos" t-as="p" t-key="p.id" class="mp-opcion" t-on-click="() => this.elegirProyecto(p)">
                         <span class="mp-ico"><i class="fa fa-folder-open-o"/></span>
                         <span class="mp-opcion-txt"><b t-esc="p.nombre"/><small t-esc="p.cliente || 'Sin cliente'"/></span>
+                        <i class="fa fa-angle-right"/>
+                    </button>
+                </div>
+            </section>
+
+            <section t-elif="w.paso === 2 and !w.maquinas.length" class="mp-paso-cuerpo" t-key="'p2r'">
+                <h2>¿Para qué refacción?</h2>
+                <div class="mp-opciones">
+                    <button t-foreach="w.refacciones" t-as="r" t-key="r.linea_id" class="mp-opcion" t-on-click="() => this.elegirRefaccion(r)">
+                        <span class="mp-ico"><i class="fa fa-cube"/></span>
+                        <span class="mp-opcion-txt"><b t-esc="r.nombre"/><small><t t-if="r.clave"><t t-esc="r.clave"/> · </t><t t-esc="q(r.cantidad)"/> <t t-esc="r.unidad"/> en el pedido</small></span>
+                        <i class="fa fa-angle-right"/>
+                    </button>
+                    <button t-if="w.refacciones.length > 1" class="mp-opcion" t-on-click="() => this.elegirTodoElPedido()">
+                        <span class="mp-ico"><i class="fa fa-list-ul"/></span>
+                        <span class="mp-opcion-txt"><b>Todo el pedido</b><small>Un solo pedido de material con las <t t-esc="w.refacciones.length"/> refacciones</small></span>
                         <i class="fa fa-angle-right"/>
                     </button>
                 </div>
@@ -130,7 +146,8 @@
                 </div>
                 <div t-if="w.borrador and w.lineas.length" class="mp-alerta mp-alerta-info">
                     <i class="fa fa-pencil-square-o"/>
-                    <span><b>Borrador con los productos del pedido.</b> Revisa cantidades, quita lo que no haga falta pedir y agrega lo que falte. No se envía nada hasta el último paso.</span>
+                    <span t-if="w.maq and w.maq.linea"><b>Viene la refacción como se vendió.</b> Si se surte tal cual, déjala. Si se fabrica aquí, quítala y agrega el material que se necesita para hacerla.</span>
+                    <span t-else=""><b>Borrador con los productos del pedido.</b> Revisa cantidades, quita lo que no haga falta pedir y agrega lo que falte. No se envía nada hasta el último paso.</span>
                 </div>
                 <div t-if="w.lineas.length" class="mp-lineas">
                     <div t-foreach="w.lineas" t-as="l" t-key="l.product_id" class="mp-linea">
@@ -206,11 +223,12 @@
                     <li class="hecho"><i class="fa fa-check"/> Tú lo pediste</li>
                     <li class="actual"><i class="fa fa-archive"/> Almacén revisa qué tiene</li>
                     <li><i class="fa fa-shopping-cart"/> Compras pide lo que falte</li>
-                    <li><i class="fa fa-wrench"/> Se entrega a taller</li>
+                    <li t-if="w.refacciones.length and !w.maquinas.length"><i class="fa fa-truck"/> Sale al cliente: entrega directa o paquetería</li>
+                    <li t-else=""><i class="fa fa-wrench"/> Se entrega a taller</li>
                 </ol>
                 <div class="mp-guia-pie mp-guia-pie-dos">
-                    <button class="mp-btn mp-btn-grande" t-on-click="() => this.otraMaquina()"><i class="fa fa-plus"/> Pedir para otra máquina</button>
-                    <button class="mp-btn mp-btn-solid mp-btn-grande" t-on-click="() => this.salirPedir()">Ver el proyecto</button>
+                    <button class="mp-btn mp-btn-grande" t-on-click="() => this.otraMaquina()"><i class="fa fa-plus"/> <t t-if="w.refacciones.length and !w.maquinas.length">Pedir para otra refacción</t><t t-else="">Pedir para otra máquina</t></button>
+                    <button class="mp-btn mp-btn-solid mp-btn-grande" t-on-click="() => this.salirPedir()"><t t-if="w.refacciones.length and !w.maquinas.length">Ver el pedido</t><t t-else="">Ver el proyecto</t></button>
                 </div>
             </section>
         </div>
@@ -229,6 +247,7 @@
                 </div>
                 <div class="mp-foco" t-key="r.id">
                     <span class="mp-foco-donde"><i class="fa fa-folder-open-o"/> <t t-esc="r.proyecto"/></span>
+                    <span t-if="r.venta" class="mp-foco-donde"><i class="fa fa-file-text-o"/> Pedido <t t-esc="r.venta"/><t t-if="r.cliente"> · <t t-esc="r.cliente"/></t></span>
                     <span class="mp-foco-donde"><i class="fa fa-cog"/> <t t-esc="r.maquina"/></span>
                     <h2 t-esc="r.producto.nombre"/>
                     <span t-if="r.producto.clave" class="mp-clave" t-esc="r.producto.clave"/>
@@ -331,12 +350,12 @@
                     <span class="mp-ruta-ico"><i class="fa fa-plus"/></span><b>Pedir</b><small>material para una máquina</small>
                 </button>
                 <i class="fa fa-angle-right mp-ruta-flecha"/>
-                <button t-att-class="{'mp-ruta-paso': true, 'toca': d.por_revisar}" t-on-click="() => this.empezarSurtir(d.proyecto.id)">
+                <button t-att-class="{'mp-ruta-paso': true, 'toca': d.por_revisar}" t-on-click="() => d.es_almacen ? this.empezarSurtir(d.proyecto.id) : this.irA('almacen')">
                     <span class="mp-ruta-ico"><i class="fa fa-archive"/></span><b>Almacén revisa</b>
                     <small t-if="d.por_revisar"><t t-esc="pl(d.por_revisar, 'renglón', 'renglones')"/> por revisar</small><small t-else="">al corriente</small>
                 </button>
                 <i class="fa fa-angle-right mp-ruta-flecha"/>
-                <button t-att-class="{'mp-ruta-paso': true, 'toca': d.por_pasar}" t-on-click="() => d.por_pasar ? this.confirmarEnvio() : this.irA('compras')">
+                <button t-att-class="{'mp-ruta-paso': true, 'toca': d.por_pasar}" t-on-click="() => d.por_pasar and d.es_almacen ? this.confirmarEnvio() : this.irA('compras')">
                     <span class="mp-ruta-ico"><i class="fa fa-shopping-cart"/></span><b>Compras</b>
                     <small t-if="d.por_pasar"><t t-esc="pl(d.por_pasar, 'faltante', 'faltantes')"/> por enviar</small><small t-else=""><t t-esc="pl(d.compras.length, 'producto', 'productos')"/> en seguimiento</small>
                 </button>
@@ -351,7 +370,8 @@
             </section>
 
             <nav class="mp-tabs">
-                <button t-att-class="{'mp-tab': true, 'activa': state.pestana === 'maquinas'}" t-on-click="() => this.irA('maquinas')">Por máquina</button>
+                <button t-att-class="{'mp-tab': true, 'activa': state.pestana === 'maquinas'}" t-on-click="() => this.irA('maquinas')"><t t-if="d.hay_refacciones">Por refacción</t><t t-else="">Por máquina</t></button>
+                <button t-if="d.salidas.length" t-att-class="{'mp-tab': true, 'activa': state.pestana === 'cliente'}" t-on-click="() => this.irA('cliente')">Entrega al cliente</button>
                 <button t-if="d.proyecto" t-att-class="{'mp-tab': true, 'activa': state.pestana === 'almacen'}" t-on-click="() => this.irA('almacen')">Almacén<span t-if="d.por_revisar" class="mp-tab-n" t-esc="d.por_revisar"/></button>
                 <button t-if="d.proyecto" t-att-class="{'mp-tab': true, 'activa': state.pestana === 'compras'}" t-on-click="() => this.irA('compras')">Compras<span t-if="d.por_pasar" class="mp-tab-n" t-esc="d.por_pasar"/></button>
                 <button t-att-class="{'mp-tab': true, 'activa': state.pestana === 'material'}" t-on-click="() => this.irA('material')">Todo el material</button>
@@ -371,7 +391,7 @@
                             <span><b t-esc="q(p.existencia)"/> en Odoo</span>
                             <small>referencia; manda lo que veas en el anaquel</small>
                         </div>
-                        <div t-if="abiertos(p).length > 1" class="mp-mesa-todo">
+                        <div t-if="d.es_almacen and abiertos(p).length > 1" class="mp-mesa-todo">
                             <button class="mp-btn mp-btn-verde" t-att-disabled="state.enviando" t-on-click="() => this.decidir(abiertos(p), 'todo')"><i class="fa fa-check"/> Tengo todo</button>
                             <button class="mp-btn mp-btn-ambar" t-att-disabled="state.enviando" t-on-click="() => this.decidir(abiertos(p), 0)"><i class="fa fa-shopping-cart"/> Falta todo</button>
                         </div>
@@ -386,7 +406,10 @@
                             </span>
                             <span class="mp-ren-sub"><t t-esc="r.pide"/><t t-if="r.fecha"> · para el <t t-esc="fecha(r.fecha)"/></t></span>
                         </div>
-                        <div t-if="r.estado === 'pendiente'" class="mp-ren-acc">
+                        <div t-if="r.estado === 'pendiente' and !d.es_almacen" class="mp-ren-acc">
+                            <span class="mp-chip">Almacén aún no lo revisa</span>
+                        </div>
+                        <div t-elif="r.estado === 'pendiente'" class="mp-ren-acc">
                             <button class="mp-btn mp-btn-verde" t-att-disabled="state.enviando" t-on-click="() => this.decidir([r], 'todo')"><i class="fa fa-check"/> Lo tengo</button>
                             <button class="mp-btn" t-att-disabled="state.enviando" t-on-click="() => this.abrirParcial(p, r)">Una parte</button>
                             <button class="mp-btn mp-btn-ambar" t-att-disabled="state.enviando" t-on-click="() => this.decidir([r], 0)"><i class="fa fa-shopping-cart"/> Falta</button>
@@ -395,7 +418,7 @@
                             <span t-if="r.estado === 'surtida'" class="mp-chip mp-chip-verde"><i class="fa fa-check"/> Almacén lo cubre</span>
                             <span t-elif="r.almacen" class="mp-chip mp-chip-ambar">Tengo <t t-esc="q(r.almacen)"/>, falta <t t-esc="q(r.cantidad - r.almacen)"/></span>
                             <span t-else="" class="mp-chip mp-chip-ambar">Falta, va a compras</span>
-                            <button class="mp-btn mp-btn-chico" t-att-disabled="state.enviando" t-on-click="() => this.decidir([r], null)"><i class="fa fa-undo"/> Cambiar</button>
+                            <button t-if="d.es_almacen" class="mp-btn mp-btn-chico" t-att-disabled="state.enviando" t-on-click="() => this.decidir([r], null)"><i class="fa fa-undo"/> Cambiar</button>
                         </div>
                     </div>
                 </div>
@@ -461,10 +484,13 @@
                             <span class="mp-maq-txt">
                                 <span class="mp-maq-nombre" t-esc="m.nombre"/>
                                 <span class="mp-maq-sub">
-                                    <t t-if="m.id"><t t-if="m.clave"><t t-esc="m.clave"/> · </t><t t-esc="pl(m.cantidad, 'vendida', 'vendidas')"/></t>
+                                    <t t-if="m.tipo === 'refaccion'"><t t-if="m.clave"><t t-esc="m.clave"/> · </t><t t-esc="pl(m.cantidad, 'vendida', 'vendidas')"/> · <t t-esc="q(m.entregado_cliente)"/> ya con el cliente</t>
+                                    <t t-elif="m.id"><t t-if="m.clave"><t t-esc="m.clave"/> · </t><t t-esc="pl(m.cantidad, 'vendida', 'vendidas')"/></t>
+                                    <t t-elif="d.hay_refacciones">Material pedido para el pedido completo</t>
                                     <t t-else="">Material pedido para el proyecto completo, como se hace hoy</t>
                                 </span>
                                 <span t-if="!m.pedido and !m.entregado" class="mp-maq-nums">Sin material pedido todavía</span>
+                                <span t-elif="m.tipo === 'refaccion' or d.hay_refacciones" class="mp-maq-nums"><b t-esc="q(m.pedido)"/> piezas de material pedidas</span>
                                 <span t-else="" class="mp-maq-avance">
                                     <span class="mp-bar"><span class="mp-bar-in mp-bar-verde" t-att-style="barra(m.entregado, m.pedido)"/></span>
                                     <span class="mp-maq-nums"><b t-esc="n(m.entregado)"/> de <b t-esc="n(m.pedido)"/> piezas entregadas</span>
@@ -475,30 +501,61 @@
                         </button>
                         <div t-if="d.proyecto and (m.id or !d.hay_maquinas)" class="mp-maq-acc">
                             <button class="mp-btn" t-on-click="() => this.empezarPedir(d.proyecto, m)"><i class="fa fa-plus"/> Pedir material</button>
-                            <button t-if="d.almacen" class="mp-btn mp-btn-teal" t-on-click="() => this.abrirEntregar(m)"><i class="fa fa-wrench"/> Entregar a taller</button>
+                            <button t-if="d.almacen and d.es_almacen" class="mp-btn mp-btn-teal" t-on-click="() => this.abrirEntregar(m)"><i class="fa fa-wrench"/> Entregar a taller</button>
+                        </div>
+                        <div t-elif="m.tipo === 'refaccion' and d.venta" class="mp-maq-acc">
+                            <button class="mp-btn" t-on-click="() => this.pedirDesdeVenta(d.venta.id, m.id)"><i class="fa fa-plus"/> Pedir material</button>
                         </div>
                     </div>
                     <div t-if="state.abierta === m.id" class="mp-maq-cuerpo">
                         <table t-if="m.materiales.length" class="mp-tabla">
                             <thead><tr>
-                                <th>Pieza</th><th class="num">Pedido</th><th class="num">En almacén</th>
-                                <th class="num">Entregado</th><th class="num">Falta entregar</th>
+                                <th>Pieza</th><th class="num">Pedido</th><t t-if="!d.hay_refacciones"><th class="num">En almacén</th>
+                                <th class="num">Entregado</th><th class="num">Falta entregar</th></t>
                             </tr></thead>
                             <tbody>
                                 <tr t-foreach="m.materiales" t-as="x" t-key="x.id">
                                     <td><span class="mp-pieza" t-esc="x.nombre"/><span t-if="x.clave" class="mp-clave" t-esc="x.clave"/></td>
                                     <td class="num" t-esc="q(x.pedido)"/>
+                                    <t t-if="!d.hay_refacciones">
                                     <td class="num" t-att-class="{'num': true, 'cero': !x.en_almacen}" t-esc="q(x.en_almacen)"/>
                                     <td class="num" t-esc="q(x.entregado)"/>
                                     <td class="num"><span t-att-class="x.por_entregar ? 'mp-pend' : 'mp-ok'"><t t-if="x.por_entregar" t-esc="q(x.por_entregar)"/><i t-else="" class="fa fa-check"/></span></td>
+                                    </t>
                                 </tr>
                             </tbody>
                         </table>
                         <div t-else="" class="mp-vacio mp-vacio-chico">
                             <i class="fa fa-cube"/>
-                            <span>Todavía no se pide material para esta máquina.</span>
+                            <span>Todavía no se pide material para esta <t t-if="m.tipo === 'refaccion'">refacción</t><t t-else="">máquina</t>.</span>
                         </div>
                     </div>
+                </div>
+            </section>
+
+            <!-- refacciones: salida al cliente -->
+            <section t-if="state.pestana === 'cliente'" class="mp-panel">
+                <div t-foreach="d.salidas" t-as="sal" t-key="sal.id" class="mp-tarjeta mp-salida">
+                    <div class="mp-salida-cab">
+                        <button class="mp-enlace mp-salida-folio" t-on-click="() => this.abrirDoc('stock.picking', sal.id)" t-esc="sal.folio"/>
+                        <span t-if="sal.hecha" class="mp-chip mp-chip-verde"><i class="fa fa-check"/> Salió el <t t-esc="fecha(sal.fecha)"/></span>
+                        <span t-else="" class="mp-chip mp-chip-ambar">Por entregar</span>
+                        <span t-if="sal.salida === 'directa'" class="mp-salida-como"><i class="fa fa-handshake-o"/> Entrega directa<t t-if="sal.recibe"> · recibió <b t-esc="sal.recibe"/></t></span>
+                        <span t-elif="sal.salida === 'paqueteria'" class="mp-salida-como"><i class="fa fa-truck"/> Paquetería <b t-esc="sal.paqueteria"/><t t-if="sal.guia"> · guía <b t-esc="sal.guia"/></t><t t-else=""> · guía pendiente</t></span>
+                        <span t-elif="sal.hecha" class="mp-salida-como">Sin dato de cómo salió</span>
+                        <button t-if="!sal.hecha and d.es_almacen" class="mp-btn mp-btn-teal" t-on-click="() => this.abrirSalida(sal)"><i class="fa fa-truck"/> Registrar salida</button>
+                    </div>
+                    <table class="mp-tabla">
+                        <thead><tr><th>Refacción</th><th class="num"><t t-if="sal.hecha">Salió</t><t t-else="">Por entregar</t></th><th t-if="!sal.hecha" class="num">Hay en almacén</th></tr></thead>
+                        <tbody>
+                            <tr t-foreach="sal.lineas" t-as="l" t-key="l.move_id">
+                                <td><span class="mp-pieza" t-esc="l.nombre"/><span t-if="l.clave" class="mp-clave" t-esc="l.clave"/></td>
+                                <td class="num"><t t-esc="q(l.pedido)"/> <small t-esc="l.unidad"/></td>
+                                <td t-if="!sal.hecha" t-att-class="{'num': true, 'cero': !l.hay}"><span t-att-class="l.hay &lt; l.pedido ? 'mp-pend' : ''" t-esc="q(l.hay)"/></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p t-if="!sal.hecha" class="mp-pie">Sale de <t t-esc="sal.origen"/>. Solo se puede sacar lo que Odoo tiene en esa ubicación.</p>
                 </div>
             </section>
 
@@ -590,6 +647,47 @@
             <button class="mp-btn" t-on-click="() => this.cerrarModal()">Cancelar</button>
             <button class="mp-btn mp-btn-solid mp-btn-teal-solid" t-att-disabled="!totalEntrega or !state.modal.recibe or state.enviando" t-on-click="() => this.entregar()">
                 <t t-if="state.enviando">Entregando…</t><t t-else="">Entregar <t t-esc="pl(totalEntrega, 'pieza', 'piezas')"/></t>
+            </button>
+        </footer>
+    </div>
+
+    <div t-if="state.modal.tipo === 'cliente'" class="mp-modal">
+        <header>
+            <div><h2>Salida al cliente</h2><p><i class="fa fa-file-text-o"/> <t t-esc="state.modal.sal.folio"/></p></div>
+            <button class="mp-x" t-on-click="() => this.cerrarModal()"><i class="fa fa-times"/></button>
+        </header>
+        <div class="mp-modal-cuerpo">
+            <div class="mp-lineas">
+                <div t-foreach="state.modal.lineas" t-as="l" t-key="l.move_id" class="mp-linea">
+                    <div class="mp-linea-txt">
+                        <span class="mp-pieza" t-esc="l.nombre"/>
+                        <span class="mp-linea-sub">Vendido <b t-esc="q(l.pedido)"/> · En almacén <b t-esc="q(l.hay)"/><t t-if="l.hay &lt; l.pedido"> · no alcanza para todo</t></span>
+                    </div>
+                    <div class="mp-paso">
+                        <button t-on-click="() => this.paso(l, -1, l.tope)"><i class="fa fa-minus"/></button>
+                        <input type="number" min="0" step="any" t-att-max="l.tope" t-att-value="l.cantidad" t-on-change="(ev) => this.alCantidad(l, ev, l.tope)"/>
+                        <button t-on-click="() => this.paso(l, 1, l.tope)"><i class="fa fa-plus"/></button>
+                    </div>
+                </div>
+            </div>
+            <h3 class="mp-subtitulo">¿Cómo sale?</h3>
+            <div class="mp-fechas mp-modos">
+                <button t-att-class="{'mp-fecha': true, 'activa': state.modal.modo === 'directa'}" t-on-click="() => this.modoSalida('directa')"><b><i class="fa fa-handshake-o"/> Entrega directa</b><small>El cliente la recoge o se le lleva</small></button>
+                <button t-att-class="{'mp-fecha': true, 'activa': state.modal.modo === 'paqueteria'}" t-on-click="() => this.modoSalida('paqueteria')"><b><i class="fa fa-truck"/> Paquetería</b><small>Se envía con guía</small></button>
+            </div>
+            <div t-if="state.modal.modo === 'directa'" class="mp-campos mp-campos-uno">
+                <label><span>¿Quién recibe?</span><input type="text" placeholder="Nombre de quien recibe la refacción" t-model="state.modal.recibe"/></label>
+            </div>
+            <div t-else="" class="mp-campos">
+                <label><span>Paquetería</span><input type="text" placeholder="Ej. Estafeta, DHL, Paquetexpress" t-model="state.modal.paqueteria"/></label>
+                <label><span>Número de guía (si ya lo tienes)</span><input type="text" t-model="state.modal.guia"/></label>
+            </div>
+            <p class="mp-pie">Lo que no salga hoy se queda en una entrega pendiente del mismo pedido.</p>
+        </div>
+        <footer>
+            <button class="mp-btn" t-on-click="() => this.cerrarModal()">Cancelar</button>
+            <button class="mp-btn mp-btn-solid mp-btn-teal-solid" t-att-disabled="!salidaLista or state.enviando" t-on-click="() => this.entregarCliente()">
+                <t t-if="state.enviando">Registrando…</t><t t-else="">Registrar salida de <t t-esc="pl(totalEntrega, 'pieza', 'piezas')"/></t>
             </button>
         </footer>
     </div>

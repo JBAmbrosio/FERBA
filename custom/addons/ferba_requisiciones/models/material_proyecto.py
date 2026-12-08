@@ -54,6 +54,24 @@ class MaterialProyecto(models.AbstractModel):
             raise UserError("Esta base no tiene los modelos de requisiciones y solicitudes.")
 
     @api.model
+    def _es_almacen(self):
+        u = self.env.user
+        return u.has_group('ferba_requisiciones.group_material_almacen') or u.has_group('base.group_system')
+
+    @api.model
+    def _check_almacen(self):
+        self._check()
+        if not self._es_almacen():
+            raise AccessError("Esto solo lo hace almacén. Si te toca hacerlo, pide que te agreguen "
+                              "al grupo «Material por proyecto: almacén».")
+
+    @api.model
+    def _partida(self, n):
+        """Nombre de la partida de una necesidad: máquina, refacción o el pedido/proyecto completo."""
+        return (n.subpartida_id.product_id.name or n.venta_linea_id.product_id.name
+                or ('Pedido completo' if n.venta_id else 'Proyecto completo'))
+
+    @api.model
     def _prod(self, p):
         return {'id': p.id, 'nombre': p.name or '', 'clave': p.default_code or '',
                 'categoria': p.categ_id.name or '', 'unidad': p.uom_id.name or '',
@@ -200,11 +218,12 @@ class MaterialProyecto(models.AbstractModel):
         so = self.env['sale.order'].sudo().browse(int(venta_id))
         if not so.exists():
             return {}
-        lineas = OrderedDict()
+        lineas, refacciones = OrderedDict(), []
         for l in so.order_line:
             p = l.product_id
             if not p or l.display_type or p.type == 'service' or l.product_uom_qty <= 0:
                 continue
+            refacciones.append(dict(self._prod(p), linea_id=l.id, cantidad=l.product_uom_qty))
             if p.id in lineas:
                 lineas[p.id]['cantidad'] += l.product_uom_qty
             else:
@@ -232,6 +251,7 @@ class MaterialProyecto(models.AbstractModel):
             'proyecto': {'id': proy.id, 'nombre': proy.name or ''} if proy else False,
             'sugerido': sugerido,
             'lineas': list(lineas.values()),
+            'refacciones': refacciones,
         }
 
     # ------------------------------------------------------------ proyectos
@@ -282,7 +302,8 @@ class MaterialProyecto(models.AbstractModel):
         AA = env['account.analytic.account'].sudo()
         SO = env['sale.order'].sudo()
         proyecto = AA.browse(int(proyecto_id)) if proyecto_id else AA.browse()
-        venta = SO.browse(int(venta_id)) if venta_id else SO.browse()
+        venta = SO.browse(int(venta_id)).exists() if venta_id else SO.browse()
+        por_pedido = bool(venta and not proyecto)      # se abrió un pedido sin proyecto (refacciones)
         if proyecto_id and not proyecto.exists():
             raise UserError("El proyecto ya no existe.")
         mo = self._mo_de(proyecto) if proyecto else env['mrp.production'].browse()
@@ -294,12 +315,25 @@ class MaterialProyecto(models.AbstractModel):
         subs = OrderedDict()
         for mv in (mo.move_raw_ids if mo else []):
             subs[mv.id] = {
-                'id': mv.id, 'nombre': mv.product_id.name or '', 'clave': mv.product_id.default_code or '',
+                'id': mv.id, 'tipo': 'maquina', 'nombre': mv.product_id.name or '', 'clave': mv.product_id.default_code or '',
                 'cantidad': mv.product_uom_qty, 'pedido': 0, 'entregado': 0,
                 'requisiciones': 0, 'por_enviar': 0, 'mat': OrderedDict(),
             }
-        sin = {'id': 0, 'nombre': 'Sin máquina asignada', 'clave': '', 'cantidad': 0, 'pedido': 0,
+        sin = {'id': 0, 'tipo': 'sin', 'nombre': 'Pedido completo' if por_pedido else 'Sin máquina asignada',
+               'clave': '', 'cantidad': 0, 'pedido': 0,
                'entregado': 0, 'requisiciones': 0, 'por_enviar': 0, 'mat': OrderedDict()}
+        # --- refacciones del pedido: cada renglón vendido hace las veces de máquina
+        refs = OrderedDict()
+        if por_pedido:
+            for l in venta.order_line:
+                p = l.product_id
+                if not p or l.display_type or p.type == 'service' or l.product_uom_qty <= 0:
+                    continue
+                refs[l.id] = {
+                    'id': l.id, 'tipo': 'refaccion', 'nombre': p.name or '', 'clave': p.default_code or '',
+                    'cantidad': l.product_uom_qty, 'entregado_cliente': l.qty_delivered,
+                    'pedido': 0, 'entregado': 0, 'requisiciones': 0, 'por_enviar': 0, 'mat': OrderedDict(),
+                }
 
         # --- necesidades (cantidad real por partida)
         Nec = env[NEC].sudo()
@@ -307,7 +341,10 @@ class MaterialProyecto(models.AbstractModel):
         if proyecto:
             self._sincronizar(proyecto)
             necs = Nec.search([('proyecto_id', '=', proyecto.id)])
+        elif venta:
+            necs = Nec.search([('venta_id', '=', venta.id)])
         real = {n.rfq_line_ref: n.cantidad for n in necs if n.rfq_line_ref}
+        linea_de = {n.rfq_line_ref: n.venta_linea_id.id for n in necs if n.rfq_line_ref and n.venta_linea_id}
 
         # --- requisiciones
         Rfq = env[RFQ].sudo()
@@ -330,7 +367,7 @@ class MaterialProyecto(models.AbstractModel):
         for r in rfqs:
             lineas = r.x_studio_rfq
             sub_cab = r.x_componentes.id if 'x_componentes' in r._fields else False
-            vistas = set()
+            vistas = {}
             for l in lineas:
                 p = l[F_RFQ_PROD]
                 if not p:
@@ -338,13 +375,12 @@ class MaterialProyecto(models.AbstractModel):
                 cant = real.get(l.id, l.x_studio_cantidad or 0)
                 mat(p)['pedido'] += cant
                 sid = (l.x_componente.id if l.x_componente else False) or sub_cab
-                blo = subs.get(sid, sin)
-                vistas.add(blo['id'])
+                blo = subs.get(sid) or refs.get(linea_de.get(l.id)) or sin
+                vistas[id(blo)] = blo
                 blo['pedido'] += cant
                 m = blo['mat'].setdefault(p.id, dict(self._prod(p), pedido=0, entregado=0, en_almacen=0))
                 m['pedido'] += cant
-            for bid in vistas:
-                blo = subs.get(bid, sin)
+            for blo in vistas.values():
                 blo['requisiciones'] += 1
                 if r[F_RFQ_ESTADO] == '0':
                     blo['por_enviar'] += 1
@@ -433,7 +469,7 @@ class MaterialProyecto(models.AbstractModel):
                                  'estado': '', 'clave': '', 'renglones': len(q.x_studio_partidas)})
 
         # --- cierre de números
-        for blo in list(subs.values()) + [sin]:
+        for blo in list(subs.values()) + list(refs.values()) + [sin]:
             for pid, m in blo['mat'].items():
                 m['en_almacen'] = material.get(pid, {}).get('en_almacen', 0)
                 m['por_entregar'] = max(0, m['pedido'] - m['entregado'])
@@ -451,7 +487,7 @@ class MaterialProyecto(models.AbstractModel):
             filas.append(m)
         filas.sort(key=lambda m: (m['categoria'], m['nombre']))
 
-        maquinas = list(subs.values())
+        maquinas = list(subs.values()) or list(refs.values())
         if sin['materiales']:
             maquinas.append(sin)
         return {
@@ -462,6 +498,9 @@ class MaterialProyecto(models.AbstractModel):
             'almacen': {'id': wh.id, 'nombre': wh.code or wh.name} if wh else None,
             'maquinas': maquinas,
             'hay_maquinas': bool(subs),
+            'hay_refacciones': bool(refs),
+            'es_almacen': self._es_almacen(),
+            'salidas': self._salidas_cliente(venta) if por_pedido else [],
             'material': filas,
             'totales': tot,
             'productos': prods,
@@ -502,7 +541,8 @@ class MaterialProyecto(models.AbstractModel):
                      renglones=[{
                          'id': n.id, 'cantidad': n.cantidad, 'medida': self._medida_txt(n),
                          'maquina': subs[n.subpartida_id.id]['nombre'] if n.subpartida_id.id in subs
-                                    else (n.subpartida_id.product_id.name or 'Proyecto completo'),
+                                    else self._partida(n),
+                         'venta': n.venta_id.name or '',
                          'nota': n.nota or '', 'pide': n.create_uid.name or '',
                          'fecha': fields.Date.to_string(n.fecha_limite) if n.fecha_limite else '',
                          'estado': n.estado, 'almacen': n.cantidad_almacen,
@@ -517,12 +557,13 @@ class MaterialProyecto(models.AbstractModel):
         self._check()
         Nec = self.env[NEC].sudo()
         return {'por_revisar': Nec.search_count([('estado', '=', 'pendiente')]),
-                'por_pasar': Nec.search_count([('estado', '=', 'por_comprar')])}
+                'por_pasar': Nec.search_count([('estado', '=', 'por_comprar')]),
+                'es_almacen': self._es_almacen()}
 
     @api.model
     def cola_almacen(self, proyecto_id=None):
         """Lo que almacén tiene por revisar, de todos los proyectos o de uno, de lo más urgente a lo menos."""
-        self._check()
+        self._check_almacen()
         Nec = self.env[NEC].sudo()
         filtro = [('proyecto_id', '=', int(proyecto_id))] if proyecto_id else []
         necs = Nec.search(filtro + [('estado', '=', 'pendiente')], limit=300).sorted(
@@ -531,7 +572,8 @@ class MaterialProyecto(models.AbstractModel):
         existencia = {p.id: p.qty_available for p in P.browse(necs.mapped('product_id').ids)}
         renglones = [{
             'id': n.id, 'proyecto_id': n.proyecto_id.id, 'proyecto': n.proyecto_id.name or '',
-            'maquina': n.subpartida_id.product_id.name or 'Proyecto completo',
+            'maquina': self._partida(n),
+            'venta': n.venta_id.name or '', 'cliente': n.venta_id.partner_id.name or '',
             'producto': self._prod(n.product_id), 'existencia': existencia.get(n.product_id.id, 0),
             'cantidad': n.cantidad, 'medida': self._medida_txt(n), 'nota': n.nota or '',
             'pide': n.create_uid.name or '',
@@ -550,7 +592,7 @@ class MaterialProyecto(models.AbstractModel):
 
         almacen = None deshace la revisión; 0 = falta todo; la cantidad pedida = lo tengo.
         """
-        self._check()
+        self._check_almacen()
         Nec = self.env[NEC].sudo()
         hechas = 0
         for d in (decisiones or []):
@@ -615,7 +657,7 @@ class MaterialProyecto(models.AbstractModel):
                      comprado=comprado, recibido=recibido, pendientes=pend, clave=clave, estado=estado,
                      partidas=[{
                          'maquina': subs[n.subpartida_id.id]['nombre'] if n.subpartida_id.id in subs
-                                    else (n.subpartida_id.product_id.name or 'Proyecto completo'),
+                                    else self._partida(n),
                          'cantidad': n.falta(), 'medida': self._medida_txt(n),
                          'por_revisar': n.estado == 'pendiente', 'pedido': n.cantidad,
                      } for n in lst if n.estado == 'pendiente' or n.falta() > 1e-9])
@@ -627,7 +669,7 @@ class MaterialProyecto(models.AbstractModel):
     @api.model
     def pasar_a_compras(self, proyecto_id):
         """Lo que almacén marcó como faltante llega a compras: sumado y en pieza completa."""
-        self._check()
+        self._check_almacen()
         env = self.env
         proyecto = env['account.analytic.account'].sudo().browse(int(proyecto_id))
         if not proyecto.exists():
@@ -681,8 +723,8 @@ class MaterialProyecto(models.AbstractModel):
 
     @api.model
     def pedir_material(self, proyecto_id, subpartida_id, fecha_limite, comentario, lineas, confirmar_fecha=False,
-                       venta_id=False):
-        """Pide material para UNA máquina, en cantidad real.
+                       venta_id=False, venta_linea_id=False):
+        """Pide material para UNA máquina (o, en refacciones, para UNA refacción vendida), en cantidad real.
 
         Cada renglón queda como necesidad (cantidad real, puede ser fracción) y la
         requisición de Studio se crea como su espejo en piezas enteras.
@@ -717,6 +759,11 @@ class MaterialProyecto(models.AbstractModel):
         mo = self._mo_de(proyecto)
         # Si se pidió desde un pedido de venta, la requisición queda ligada a ESE pedido.
         venta = env['sale.order'].sudo().browse(int(venta_id)).exists() if venta_id else env['sale.order'].browse()
+        venta_dada = venta
+        refaccion = env['sale.order.line'].sudo().browse(int(venta_linea_id)).exists() if venta_linea_id \
+            else env['sale.order.line'].browse()
+        if refaccion and refaccion.order_id != venta_dada:
+            raise UserError("Esa refacción no pertenece a este pedido.")
         venta = venta or self._venta_de(proyecto, mo)
         presupuesto = self._presupuesto_de(proyecto, venta)
         sub = env['stock.move'].sudo().browse(int(subpartida_id)) if subpartida_id else env['stock.move'].browse()
@@ -725,7 +772,9 @@ class MaterialProyecto(models.AbstractModel):
         if mo and 'x_centro_de_costo' in mo._fields and not mo.x_centro_de_costo:
             mo.x_centro_de_costo = proyecto.id
         vals = {
-            'x_cometarios': (comentario or '').strip() or (sub.product_id.name if sub else 'Material del proyecto'),
+            'x_cometarios': (comentario or '').strip() or (
+                sub.product_id.name if sub else (
+                    'Refacción: %s' % refaccion.product_id.name if refaccion else 'Material del proyecto')),
             'x_studio_proyecto': proyecto.id,
             'x_studio_proyectos': presupuesto.id if presupuesto else False,
             'x_studio_fecha_limite': fecha_limite,
@@ -749,6 +798,7 @@ class MaterialProyecto(models.AbstractModel):
             'proyecto_id': proyecto.id, 'subpartida_id': sub.id if sub else False, 'product_id': p.id,
             'cantidad': cant, 'medida': medida, 'medida_unidad': unidad or False, 'nota': nota,
             'fecha_limite': fecha_limite, 'rfq_ref': rfq.id, 'rfq_line_ref': linea.id,
+            'venta_id': venta_dada.id or False, 'venta_linea_id': refaccion.id or False,
         } for linea, (p, cant, nota, medida, unidad) in zip(rfq.x_studio_rfq.sorted('id'), limpias)])
         return {'ok': True, 'id': rfq.id, 'renglones': len(limpias)}
 
@@ -885,7 +935,7 @@ class MaterialProyecto(models.AbstractModel):
     @api.model
     def entregar_a_taller(self, proyecto_id, subpartida_id, recibe, lineas):
         """Salida de almacén del proyecto hacia taller, por máquina. Parcial permitido."""
-        self._check()
+        self._check_almacen()
         env = self.env
         proyecto = env['account.analytic.account'].sudo().browse(int(proyecto_id))
         recibe = (recibe or '').strip()
@@ -946,6 +996,7 @@ class MaterialProyecto(models.AbstractModel):
             'picking_type_id': tipo.id, 'location_id': origen.id, 'location_dest_id': destino.id,
             'origin': 'Entrega a taller%s' % (': %s' % sub.product_id.name if sub else ''),
             'ferba_recibe': recibe, 'ferba_subpartida_id': sub.id if sub else False,
+            'ferba_salida': 'taller',
             'move_ids': movs,
         })
         pk.action_confirm()
@@ -959,6 +1010,113 @@ class MaterialProyecto(models.AbstractModel):
         pk.message_post(body="Entregado a taller por %s. Recibe: %s.%s" % (
             env.user.name, recibe, (' Máquina: %s.' % sub.product_id.name) if sub else ''))
         return {'ok': True, 'id': pk.id, 'folio': pk.name, 'renglones': len(pk.move_ids)}
+
+    # ------------------------------------------- salida al cliente (refacciones)
+    @api.model
+    def _hay_en(self, ubicacion, productos):
+        hay = defaultdict(float)
+        if ubicacion and productos:
+            for q in self.env['stock.quant'].sudo().search([
+                    ('product_id', 'in', productos.ids), ('location_id', 'child_of', ubicacion.id)]):
+                hay[q.product_id.id] += q.quantity
+        return hay
+
+    @api.model
+    def _salidas_cliente(self, venta):
+        """Entregas al cliente del pedido (las que Odoo crea al confirmarlo), hechas y por hacer."""
+        out = []
+        pks = venta.picking_ids.filtered(
+            lambda p: p.picking_type_code == 'outgoing' and p.state != 'cancel').sorted('id')
+        for pk in pks:
+            movs = pk.move_ids.filtered(lambda m: m.state != 'cancel')
+            hecha = pk.state == 'done'
+            hay = {} if hecha else self._hay_en(pk.location_id, movs.mapped('product_id'))
+            out.append({
+                'id': pk.id, 'folio': pk.name, 'hecha': hecha,
+                'origen': pk.location_id.display_name or '',
+                'salida': pk.ferba_salida or '', 'recibe': pk.ferba_recibe or '',
+                'paqueteria': pk.ferba_paqueteria or '', 'guia': pk.ferba_guia or '',
+                'fecha': fields.Date.to_string(pk.date_done) if pk.date_done else '',
+                'lineas': [{
+                    'move_id': m.id, 'product_id': m.product_id.id, 'nombre': m.product_id.name or '',
+                    'clave': m.product_id.default_code or '', 'unidad': m.product_uom.name or '',
+                    'pedido': m.quantity if hecha else m.product_uom_qty,
+                    'hay': 0 if hecha else hay.get(m.product_id.id, 0),
+                } for m in movs],
+            })
+        return out
+
+    @api.model
+    def entregar_a_cliente(self, picking_id, modo, recibe, paqueteria, guia, lineas):
+        """Refacciones: la salida al cliente, por entrega directa o por paquetería.
+
+        Valida la entrega del pedido de venta (la que Odoo ya creó). Parcial permitido:
+        lo que no sale queda en una entrega pendiente del mismo pedido.
+        """
+        self._check_almacen()
+        env = self.env
+        pk = env['stock.picking'].sudo().browse(int(picking_id)).exists()
+        if not pk or pk.picking_type_code != 'outgoing' or not pk.sale_id:
+            raise UserError("Esa entrega no es la de un pedido de venta.")
+        if pk.state in ('done', 'cancel'):
+            raise UserError("La entrega %s ya está %s." % (pk.name, 'hecha' if pk.state == 'done' else 'cancelada'))
+        recibe, paqueteria, guia = (recibe or '').strip(), (paqueteria or '').strip(), (guia or '').strip()
+        if modo == 'directa':
+            if not recibe:
+                raise UserError("Escribe quién recibe la refacción.")
+            paqueteria = guia = ''
+        elif modo == 'paqueteria':
+            if not paqueteria:
+                raise UserError("Escribe por qué paquetería se envía.")
+        else:
+            raise UserError("Indica cómo sale: entrega directa o paquetería.")
+        pk = pk.with_company(pk.company_id)
+        movs = pk.move_ids.filtered(lambda m: m.state != 'cancel')
+        quiere = {}
+        for l in (lineas or []):
+            cant = float(l.get('cantidad') or 0)
+            if cant > 0 and l.get('move_id'):
+                quiere[int(l['move_id'])] = cant
+        hay = self._hay_en(pk.location_id, movs.mapped('product_id'))
+        de_mas, faltan, usado = [], [], defaultdict(float)
+        for m in movs:
+            cant = quiere.get(m.id, 0)
+            if not cant:
+                continue
+            if cant > m.product_uom_qty + 1e-6:
+                de_mas.append('%s: el pedido trae %s' % (m.product_id.display_name, self._num(m.product_uom_qty)))
+            usado[m.product_id.id] += cant
+        for pid, cant in usado.items():
+            if cant > hay.get(pid, 0) + 1e-6:
+                faltan.append('%s: salen %s y hay %s' % (
+                    env['product.product'].sudo().browse(pid).display_name, self._num(cant), self._num(hay.get(pid, 0))))
+        if de_mas:
+            raise UserError("Eso es más de lo vendido en el pedido:\n- " + "\n- ".join(de_mas))
+        if faltan:
+            raise UserError("No alcanza la existencia en %s:\n- %s\nPrimero hay que recibir o traspasar ese material."
+                            % (pk.location_id.display_name, "\n- ".join(faltan)))
+        if not usado:
+            raise UserError("Marca al menos una pieza con cantidad.")
+        if pk.state == 'draft':
+            pk.action_confirm()
+        pk.action_assign()
+        for m in movs:
+            cant = quiere.get(m.id, 0)
+            m.quantity = cant
+            m.picked = cant > 0
+        pk.write({'ferba_salida': modo, 'ferba_recibe': recibe, 'ferba_paqueteria': paqueteria, 'ferba_guia': guia})
+        pk.with_context(skip_backorder=True, skip_sms=True, skip_immediate=True).button_validate()
+        if pk.state != 'done':
+            raise UserError("La entrega no se pudo completar (quedó en %s). No se movió nada." % pk.state)
+        resto = env['stock.picking'].sudo().search([('backorder_id', '=', pk.id)], limit=1)
+        pk.message_post(body=(
+            "Entrega directa al cliente registrada por %s. Recibe: %s." % (env.user.name, recibe)
+            if modo == 'directa' else
+            "Envío por paquetería registrado por %s. Paquetería: %s.%s%s" % (
+                env.user.name, paqueteria, (' Guía: %s.' % guia) if guia else ' Guía pendiente.',
+                (' Recibe: %s.' % recibe) if recibe else '')))
+        return {'ok': True, 'id': pk.id, 'folio': pk.name, 'renglones': len(usado),
+                'pendiente': resto.name or ''}
 
     @api.model
     def _num(self, n):
@@ -1004,4 +1162,15 @@ class MaterialProyecto(models.AbstractModel):
                             'name': 'Material por proyecto', 'parent_id': raiz.id, 'action': ref, 'sequence': 1})
         except Exception as e:
             _logger.warning("ferba_requisiciones: no se agregó el menú en SOLICITUDES: %s", e)
+        # 4) El grupo de almacén arranca con quien está en el departamento de almacén.
+        try:
+            with env.cr.savepoint():
+                grupo = env.ref('ferba_requisiciones.group_material_almacen', raise_if_not_found=False)
+                if grupo and 'hr.employee' in env and not grupo.sudo().user_ids:
+                    usuarios = env['hr.employee'].sudo().search([
+                        ('department_id.name', 'ilike', 'almac'), ('user_id', '!=', False)]).mapped('user_id')
+                    if usuarios:
+                        grupo.sudo().write({'user_ids': [(4, u.id) for u in usuarios]})
+        except Exception as e:
+            _logger.warning("ferba_requisiciones: no se llenó el grupo de almacén: %s", e)
         return True
