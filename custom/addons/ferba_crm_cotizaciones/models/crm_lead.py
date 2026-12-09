@@ -49,13 +49,25 @@ class CrmLead(models.Model):
         help='Días naturales entre la fecha límite y el día en que se entregó. 0 = a tiempo.')
     cot_estado = fields.Selection(
         ESTADOS, string='Estado de la cotización', default='sin', copy=False, index=True,
-        readonly=True)
+        readonly=True, group_expand='_group_expand_cot_estado')
     cot_dias_restantes = fields.Integer(
         string='Días que faltan', compute='_compute_cot_dias_restantes')
     cot_cambios = fields.Integer(string='Veces que se movió la fecha', copy=False, readonly=True)
     cot_aviso_por_vencer = fields.Boolean(copy=False)
     cot_aviso_vencida = fields.Boolean(copy=False)
     cot_puede_asignar = fields.Boolean(compute='_compute_cot_puede_asignar')
+
+    @api.model
+    def _group_expand_cot_estado(self, values, *args, **kwargs):
+        # El tablero de «Cotizaciones pedidas» muestra siempre las cinco columnas,
+        # en el orden en que se lee el trabajo: lo urgente primero.
+        return ['vencida', 'por_vencer', 'tiempo', 'entregada', 'tarde']
+
+    def _cot_nota_actividad(self):
+        self.ensure_one()
+        return Markup('<p>La pidió %s. Fecha límite: %s.</p><p>%s</p>') % (
+            self.cot_solicitante_id.name or '', self.cot_fecha_limite.strftime('%d/%m/%Y'),
+            self.cot_instrucciones or '')
 
     # ------------------------------------------------------------ fechas
     @api.model
@@ -220,8 +232,7 @@ class CrmLead(models.Model):
         self.sudo().activity_schedule(
             'mail.mail_activity_data_todo', user_id=cotizador.id, date_deadline=fecha,
             summary='%s: %s' % (RESUMEN_ACTIVIDAD, self.name),
-            note=Markup('<p>La pidió %s. Fecha límite: %s.</p><p>%s</p>') % (
-                self.env.user.name, fields.Date.to_string(fecha), instrucciones or ''))
+            note=self._cot_nota_actividad())
         self._cot_nota('%s pidió la cotización a %s (%s). Fecha límite: %s.' % (
             self.env.user.name, cotizador.name, complejidad.name, fecha.strftime('%d/%m/%Y')))
         self._cot_chat(cotizador, 'Te pedí una cotización (%s) para %s. Fecha límite: %s.' % (
@@ -244,7 +255,7 @@ class CrmLead(models.Model):
             'cot_aviso_vencida': False,
         })
         self._cot_refrescar_estado()
-        self._cot_actividades().write({'date_deadline': fecha})
+        self._cot_actividades().write({'date_deadline': fecha, 'note': self._cot_nota_actividad()})
         self._cot_nota('%s movió la fecha límite del %s al %s. Motivo: %s' % (
             self.env.user.name, anterior.strftime('%d/%m/%Y'), fecha.strftime('%d/%m/%Y'), motivo))
         self._cot_chat(self.cot_cotizador_id, 'Moví la fecha límite de la cotización al %s. Motivo: %s' % (
