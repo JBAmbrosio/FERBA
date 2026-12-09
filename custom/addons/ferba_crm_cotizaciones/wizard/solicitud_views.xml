@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ferba_crm_cot_solicitud_form" model="ir.ui.view">
+        <field name="name">ferba.crm.cot.solicitud.form</field>
+        <field name="model">ferba.crm.cot.solicitud</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="modo" invisible="1"/>
+                <field name="lead_id" invisible="1"/>
+                <group invisible="modo != 'pedir'">
+                    <group>
+                        <field name="cotizador_id" required="modo == 'pedir'" options="{'no_create': True}" widget="many2one_avatar_user"/>
+                        <field name="complejidad_id" required="modo == 'pedir'" options="{'no_create': True, 'no_open': True}" widget="radio"/>
+                    </group>
+                    <group>
+                        <field name="dias" invisible="not complejidad_id"/>
+                        <field name="fecha_limite" required="1"/>
+                    </group>
+                    <field name="instrucciones" colspan="2" placeholder="Qué pide el cliente, medidas, capacidad, lo que haga falta para cotizar…"/>
+                </group>
+                <group invisible="modo != 'cambiar'">
+                    <field name="fecha_actual"/>
+                    <field name="fecha_limite" string="Nueva fecha límite" required="1"/>
+                    <field name="motivo" required="modo == 'cambiar'" placeholder="Por qué se mueve la fecha. Queda en el historial de la oportunidad."/>
+                </group>
+                <footer>
+                    <button name="action_confirmar" type="object" string="Pedir cotización" class="btn-primary" invisible="modo != 'pedir'"/>
+                    <button name="action_confirmar" type="object" string="Cambiar fecha" class="btn-primary" invisible="modo != 'cambiar'"/>
+                    <button special="cancel" string="Cancelar" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>
