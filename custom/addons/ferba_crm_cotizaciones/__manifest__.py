@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'FERBA - Cotizaciones con fecha límite (CRM)',
-    'version': '19.0.1.0.1',
+    'version': '19.0.1.0.2',
     'summary': 'Pedir una cotización desde la oportunidad con cotizador y fecha límite; '
                'el reloj lo cierra el sistema cuando la cotización se manda a revisión.',
     'description': """

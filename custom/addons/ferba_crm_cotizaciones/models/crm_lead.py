@@ -164,7 +164,7 @@ class CrmLead(models.Model):
         self.ensure_one()
         emisor = como or self.env.user
         for usuario in usuarios:
-            if not usuario or usuario == emisor or not usuario.active:
+            if not usuario or usuario == emisor:
                 continue
             try:
                 canal = self.env['discuss.channel'].with_user(emisor).sudo()._get_or_create_chat(
@@ -294,7 +294,9 @@ class CrmLead(models.Model):
         for lead in pendientes:
             try:
                 lead._cot_refrescar_estado()
-                emisor = lead.cot_solicitante_id or self.env.user
+                # Los avisos automáticos los firma OdooBot: nadie aparece diciendo
+                # algo que no escribió.
+                emisor = self.env.ref('base.user_root')
                 if lead.cot_estado == 'por_vencer' and not lead.cot_aviso_por_vencer:
                     lead._cot_chat(
                         lead.cot_cotizador_id,
@@ -310,7 +312,7 @@ class CrmLead(models.Model):
                         lead.cot_solicitante_id,
                         'La cotización que pediste a %s venció el %s y no se ha entregado.' % (
                             lead.cot_cotizador_id.name, lead.cot_fecha_limite.strftime('%d/%m/%Y')),
-                        como=lead.cot_cotizador_id or self.env.user)
+                        como=emisor)
                     lead._cot_nota('La cotización venció el %s sin entregarse.' % lead.cot_fecha_limite.strftime('%d/%m/%Y'))
                     lead.with_context(cot_interno=True).write({'cot_aviso_vencida': True})
             except Exception:
