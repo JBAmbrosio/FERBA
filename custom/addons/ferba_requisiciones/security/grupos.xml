@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="group_material_almacen" model="res.groups">
+        <field name="name">Material por proyecto: almacén</field>
+        <field name="comment">Puede surtir, enviar faltantes a compras y registrar entregas a taller o al cliente.</field>
+    </record>
+</odoo>

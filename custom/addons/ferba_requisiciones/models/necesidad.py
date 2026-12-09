@@ -22,6 +22,9 @@ class MaterialNecesidad(models.Model):
     proyecto_id = fields.Many2one('account.analytic.account', string='Proyecto',
                                   required=True, index=True, ondelete='cascade')
     subpartida_id = fields.Many2one('stock.move', string='Partida', index=True, ondelete='set null')
+    # Pedido de venta desde el que se pidió y, en refacciones, la refacción vendida.
+    venta_id = fields.Many2one('sale.order', string='Pedido de venta', index=True, ondelete='set null')
+    venta_linea_id = fields.Many2one('sale.order.line', string='Refacción', index=True, ondelete='set null')
     product_id = fields.Many2one('product.product', string='Producto', required=True,
                                  index=True, ondelete='restrict')
     cantidad = fields.Float('Cantidad real', digits=(16, 4), required=True,

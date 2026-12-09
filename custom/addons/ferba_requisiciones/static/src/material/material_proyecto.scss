@@ -481,6 +481,11 @@
         small { color: var(--mp-muted); font-size: 12.5px; }
         &.activa { border-color: var(--mp-brand); background: rgba(113, 75, 103, .06); b { color: var(--mp-brand); } }
     }
+    .mp-modos { grid-template-columns: 1fr 1fr; margin-top: 8px; }
+    .mp-salida { padding: 14px 16px 6px; margin-bottom: 12px; }
+    .mp-salida-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; .mp-btn { margin-left: auto; } }
+    .mp-salida-folio { font-weight: 700; font-size: 16px; }
+    .mp-salida-como { color: #374151; font-size: 14px; }
     .mp-resumen {
         padding: 16px 18px; margin: 4px 0 14px; background: var(--mp-card); border-radius: 14px; box-shadow: var(--mp-shadow);
         h3 { font-size: 13px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--mp-muted); margin-bottom: 8px; }

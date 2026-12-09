@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Material por proyecto',
-    'version': '19.0.2.3.0',
+    'version': '19.0.2.4.1',
     'category': 'Inventory',
     'summary': 'Pedir, comprar, recibir y entregar el material de cada proyecto '
                'por máquina (subpartida), en una sola pantalla.',
@@ -18,6 +18,9 @@ Requisición de compra -> Orden de compra -> Recepción), que agrega:
 - Compras recibe el faltante sumado y redondeado a pieza completa, con el estado
   de cada producto por color.
 - Entregar a taller por máquina, con entregas parciales y quién recibe.
+- En refacciones: pedir por refacción vendida y registrar la salida al cliente,
+  por entrega directa o por paquetería.
+- Surtir, enviar a compras y entregar quedan reservados al grupo de almacén.
 - Avance del proyecto: pedido, comprado, recibido, en almacén y entregado.
 - Acceso desde el pedido de venta.
 
@@ -28,6 +31,7 @@ módulo los lee y escribe en ellos. La lógica vive aquí, versionada.
     'license': 'LGPL-3',
     'depends': ['stock', 'mrp', 'purchase_stock', 'sale', 'web'],
     'data': [
+        'security/grupos.xml',
         'security/ir.model.access.csv',
         'views/product_views.xml',
         'views/material_proyecto_menu.xml',
