@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_crm_cotizaciones_pedidas"
+              name="Cotizaciones pedidas"
+              parent="crm.crm_menu_sales"
+              action="action_crm_lead_cotizaciones"
+              sequence="4"/>
+
+    <menuitem id="menu_crm_cot_complejidad"
+              name="Complejidad de cotización"
+              parent="crm.crm_menu_config"
+              action="action_ferba_crm_cot_complejidad"
+              sequence="30"/>
+</odoo>

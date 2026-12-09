@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ferba_crm_cot_complejidad_list" model="ir.ui.view">
+        <field name="name">ferba.crm.cot.complejidad.list</field>
+        <field name="model">ferba.crm.cot.complejidad</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="dias"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_ferba_crm_cot_complejidad" model="ir.actions.act_window">
+        <field name="name">Complejidad de cotización</field>
+        <field name="res_model">ferba.crm.cot.complejidad</field>
+        <field name="view_mode">list</field>
+        <field name="context">{'active_test': False}</field>
+    </record>
+</odoo>

@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- ============================================================ oportunidad -->
+    <record id="crm_lead_form_cotizacion" model="ir.ui.view">
+        <field name="name">crm.lead.form.ferba.cotizacion</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_lead_view_form"/>
+        <field name="priority">40</field>
+        <field name="arch" type="xml">
+            <xpath expr="//header//button[@name='action_set_won_rainbowman']" position="before">
+                <field name="cot_puede_asignar" invisible="1"/>
+                <field name="cot_solicitada_el" invisible="1"/>
+                <field name="cot_entregada_el" invisible="1"/>
+                <button name="action_cot_pedir" type="object" string="Pedir cotización"
+                        class="btn-primary"
+                        invisible="type == 'lead' or not active or not cot_puede_asignar or (cot_solicitada_el and not cot_entregada_el)"/>
+                <button name="action_cot_cambiar" type="object" string="Cambiar fecha límite"
+                        invisible="type == 'lead' or not active or not cot_puede_asignar or not cot_solicitada_el or cot_entregada_el"/>
+            </xpath>
+            <xpath expr="//div[@name='button_box']" position="after">
+                <field name="cot_estado" invisible="1"/>
+                <field name="cot_dias_restantes" invisible="1"/>
+                <div class="alert alert-success mb-2" role="alert" invisible="cot_estado != 'tiempo'">
+                    <strong>Cotización pedida a <field name="cot_cotizador_id" readonly="1" options="{'no_open': True}" class="oe_inline"/>.</strong>
+                    Fecha límite: <field name="cot_fecha_limite" readonly="1" class="oe_inline"/>
+                    (faltan <field name="cot_dias_restantes" class="oe_inline"/> días).
+                </div>
+                <div class="alert alert-warning mb-2" role="alert" invisible="cot_estado != 'por_vencer'">
+                    <strong>La cotización vence pronto.</strong>
+                    Cotiza <field name="cot_cotizador_id" readonly="1" options="{'no_open': True}" class="oe_inline"/>;
+                    fecha límite: <field name="cot_fecha_limite" readonly="1" class="oe_inline"/>.
+                </div>
+                <div class="alert alert-danger mb-2" role="alert" invisible="cot_estado != 'vencida'">
+                    <strong>Cotización vencida.</strong>
+                    La fecha límite era el <field name="cot_fecha_limite" readonly="1" class="oe_inline"/>
+                    y <field name="cot_cotizador_id" readonly="1" options="{'no_open': True}" class="oe_inline"/> no la ha entregado.
+                </div>
+                <div class="alert alert-info mb-2" role="alert" invisible="cot_estado != 'entregada'">
+                    <strong>Cotización entregada a tiempo</strong>
+                    (<field name="cot_entrega_order_id" readonly="1" class="oe_inline"/>).
+                </div>
+                <div class="alert alert-secondary mb-2" role="alert" invisible="cot_estado != 'tarde'">
+                    <strong>Cotización entregada con <field name="cot_dias_retraso" class="oe_inline"/> día(s) de retraso</strong>
+                    (<field name="cot_entrega_order_id" readonly="1" class="oe_inline"/>).
+                </div>
+            </xpath>
+            <xpath expr="//page[@name='internal_notes']" position="before">
+                <page string="Cotización" name="ferba_cotizacion" invisible="type == 'lead'">
+                    <div class="text-muted" invisible="cot_estado != 'sin'">
+                        Todavía no se ha pedido la cotización de esta oportunidad. Se pide con el botón
+                        «Pedir cotización» de arriba.
+                    </div>
+                    <group invisible="cot_estado == 'sin'">
+                        <group string="Lo que se pidió">
+                            <field name="cot_cotizador_id" readonly="1" widget="many2one_avatar_user"/>
+                            <field name="cot_complejidad_id" readonly="1" options="{'no_open': True}"/>
+                            <field name="cot_fecha_limite" readonly="1"/>
+                            <field name="cot_cambios" invisible="cot_cambios == 0"/>
+                            <field name="cot_solicitante_id" widget="many2one_avatar_user"/>
+                            <field name="cot_solicitada_el"/>
+                        </group>
+                        <group string="Cómo va">
+                            <field name="cot_estado" widget="badge"
+                                   decoration-success="cot_estado in ('tiempo', 'entregada')"
+                                   decoration-warning="cot_estado == 'por_vencer'"
+                                   decoration-danger="cot_estado == 'vencida'"
+                                   decoration-muted="cot_estado == 'tarde'"/>
+                            <field name="cot_entregada_el" invisible="not cot_entregada_el"/>
+                            <field name="cot_entrega_order_id" invisible="not cot_entrega_order_id"/>
+                            <field name="cot_dias_retraso" invisible="not cot_entregada_el"/>
+                        </group>
+                    </group>
+                    <group string="Qué hay que cotizar" invisible="cot_estado == 'sin'">
+                        <field name="cot_instrucciones" nolabel="1" colspan="2" readonly="cot_entregada_el"/>
+                    </group>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- ============================================================ embudo -->
+    <record id="crm_lead_kanban_cotizacion" model="ir.ui.view">
+        <field name="name">crm.lead.kanban.ferba.cotizacion</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_case_kanban_view_leads"/>
+        <field name="priority">40</field>
+        <field name="arch" type="xml">
+            <xpath expr="//t[@t-name='card']//field[@name='tag_ids']" position="before">
+                <div invisible="cot_estado in ('sin', False)" class="d-flex align-items-center gap-1">
+                    <field name="cot_estado" widget="badge"
+                           decoration-success="cot_estado in ('tiempo', 'entregada')"
+                           decoration-warning="cot_estado == 'por_vencer'"
+                           decoration-danger="cot_estado == 'vencida'"
+                           decoration-muted="cot_estado == 'tarde'"/>
+                    <span class="text-muted small" invisible="cot_estado in ('entregada', 'tarde')">
+                        límite <field name="cot_fecha_limite"/>
+                    </span>
+                </div>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- ============================================================ cotizaciones pedidas -->
+    <record id="crm_lead_cot_search" model="ir.ui.view">
+        <field name="name">crm.lead.ferba.cotizaciones.search</field>
+        <field name="model">crm.lead</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name" string="Oportunidad" filter_domain="['|', ('name', 'ilike', self), ('partner_id', 'ilike', self)]"/>
+                <field name="cot_cotizador_id"/>
+                <field name="partner_id"/>
+                <filter name="me_toca" string="Me toca cotizar" domain="[('cot_cotizador_id', '=', uid)]"/>
+                <filter name="las_pedi" string="Las pedí yo" domain="[('cot_solicitante_id', '=', uid)]"/>
+                <separator/>
+                <filter name="pendientes" string="Pendientes" domain="[('cot_estado', 'in', ('tiempo', 'por_vencer', 'vencida'))]"/>
+                <filter name="vencidas" string="Vencidas" domain="[('cot_estado', '=', 'vencida')]"/>
+                <filter name="entregadas" string="Entregadas" domain="[('cot_estado', 'in', ('entregada', 'tarde'))]"/>
+                <filter name="tarde" string="Entregadas tarde" domain="[('cot_estado', '=', 'tarde')]"/>
+                <separator/>
+                <filter name="g_estado" string="Estado" context="{'group_by': 'cot_estado'}"/>
+                <filter name="g_cotizador" string="Quién cotiza" context="{'group_by': 'cot_cotizador_id'}"/>
+                <filter name="g_complejidad" string="Complejidad" context="{'group_by': 'cot_complejidad_id'}"/>
+                <filter name="g_mes" string="Mes en que se pidió" context="{'group_by': 'cot_solicitada_el:month'}"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="crm_lead_cot_list" model="ir.ui.view">
+        <field name="name">crm.lead.ferba.cotizaciones.list</field>
+        <field name="model">crm.lead</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <list create="0" delete="0"
+                  decoration-danger="cot_estado == 'vencida'"
+                  decoration-warning="cot_estado == 'por_vencer'"
+                  decoration-muted="cot_estado in ('entregada', 'tarde')">
+                <field name="name" string="Oportunidad"/>
+                <field name="partner_id"/>
+                <field name="cot_cotizador_id" widget="many2one_avatar_user"/>
+                <field name="cot_complejidad_id"/>
+                <field name="cot_solicitada_el" widget="date" string="Pedida"/>
+                <field name="cot_fecha_limite"/>
+                <field name="cot_dias_restantes" string="Faltan (días)" invisible="cot_estado in ('entregada', 'tarde')"/>
+                <field name="cot_entregada_el" widget="date" string="Entregada" optional="show"/>
+                <field name="cot_dias_retraso" optional="show" sum="Días de retraso"/>
+                <field name="cot_cambios" string="Cambios de fecha" optional="hide"/>
+                <field name="cot_solicitante_id" optional="hide"/>
+                <field name="cot_estado" widget="badge"
+                       decoration-success="cot_estado in ('tiempo', 'entregada')"
+                       decoration-warning="cot_estado == 'por_vencer'"
+                       decoration-danger="cot_estado == 'vencida'"
+                       decoration-muted="cot_estado == 'tarde'"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="crm_lead_cot_kanban" model="ir.ui.view">
+        <field name="name">crm.lead.ferba.cotizaciones.kanban</field>
+        <field name="model">crm.lead</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="cot_estado" create="0" group_create="0" group_delete="0"
+                    group_edit="0" records_draggable="0" archivable="0">
+                <field name="cot_estado"/>
+                <templates>
+                    <t t-name="card">
+                        <field name="name" class="fw-bold fs-5"/>
+                        <field name="partner_id" class="text-muted"/>
+                        <field name="cot_complejidad_id" class="small"/>
+                        <div class="mt-1">
+                            Límite: <field name="cot_fecha_limite" class="fw-bold"/>
+                            <span invisible="cot_estado in ('entregada', 'tarde')" class="text-muted">
+                                (<field name="cot_dias_restantes"/> días)
+                            </span>
+                        </div>
+                        <div invisible="cot_estado != 'tarde'" class="text-danger small">
+                            <field name="cot_dias_retraso"/> día(s) de retraso
+                        </div>
+                        <footer class="pt-1">
+                            <field name="cot_estado" widget="badge"
+                                   decoration-success="cot_estado in ('tiempo', 'entregada')"
+                                   decoration-warning="cot_estado == 'por_vencer'"
+                                   decoration-danger="cot_estado == 'vencida'"
+                                   decoration-muted="cot_estado == 'tarde'"/>
+                            <field name="cot_cotizador_id" widget="many2one_avatar_user" class="ms-auto"/>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="crm_lead_cot_pivot" model="ir.ui.view">
+        <field name="name">crm.lead.ferba.cotizaciones.pivot</field>
+        <field name="model">crm.lead</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <pivot string="Cumplimiento de cotizaciones">
+                <field name="cot_cotizador_id" type="row"/>
+                <field name="cot_estado" type="col"/>
+                <field name="cot_dias_retraso" type="measure"/>
+            </pivot>
+        </field>
+    </record>
+
+    <record id="action_crm_lead_cotizaciones" model="ir.actions.act_window">
+        <field name="name">Cotizaciones pedidas</field>
+        <field name="res_model">crm.lead</field>
+        <field name="view_mode">kanban,list,pivot,form</field>
+        <field name="domain">[('type', '=', 'opportunity'), ('cot_solicitada_el', '!=', False)]</field>
+        <field name="context">{'create': False}</field>
+        <field name="search_view_id" ref="crm_lead_cot_search"/>
+        <field name="view_ids" eval="[(5, 0, 0),
+            (0, 0, {'view_mode': 'kanban', 'view_id': ref('crm_lead_cot_kanban'), 'sequence': 1}),
+            (0, 0, {'view_mode': 'list', 'view_id': ref('crm_lead_cot_list'), 'sequence': 2}),
+            (0, 0, {'view_mode': 'pivot', 'view_id': ref('crm_lead_cot_pivot'), 'sequence': 3})]"/>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Todavía no se ha pedido ninguna cotización</p>
+            <p>Se piden desde la oportunidad, con el botón «Pedir cotización».</p>
+        </field>
+    </record>
+</odoo>

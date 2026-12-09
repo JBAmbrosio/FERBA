@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ferba_crm_cot_complejidad_user,ferba.crm.cot.complejidad usuario,model_ferba_crm_cot_complejidad,base.group_user,1,0,0,0
+access_ferba_crm_cot_complejidad_admin,ferba.crm.cot.complejidad admin,model_ferba_crm_cot_complejidad,base.group_system,1,1,1,1
+access_ferba_crm_cot_complejidad_asigna,ferba.crm.cot.complejidad asigna,model_ferba_crm_cot_complejidad,ferba_crm_cotizaciones.group_cot_asigna,1,1,1,0
+access_ferba_crm_cot_solicitud_user,ferba.crm.cot.solicitud usuario,model_ferba_crm_cot_solicitud,base.group_user,1,1,1,1
