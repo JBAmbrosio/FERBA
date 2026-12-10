@@ -255,6 +255,8 @@
     .mp-doc-det { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #374151; }
     .mp-doc-maq { color: var(--mp-brand); font-size: 13px; margin-left: 8px; }
     .mp-doc-fecha { flex: none; color: var(--mp-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .mp-doc-fila { display: flex; align-items: center; gap: 8px; .mp-doc { flex: 1; min-width: 0; } > .mp-btn { flex: none; margin-right: 6px; } }
+    .mp-pie-nota { margin-top: 10px; text-align: right; color: var(--mp-muted); font-size: 13px; b { color: var(--mp-ink); } }
 
     // ------------------------------------------------------------- modales
     .mp-fondo {

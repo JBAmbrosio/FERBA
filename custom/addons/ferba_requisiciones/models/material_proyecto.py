@@ -35,7 +35,9 @@ NEC = 'ferba.material.necesidad'
 ENVIO = 'ferba.material.envio'
 DIAS_FECHA_RARA = 30
 
-ESTADO_RFQ = {'0': 'En almacén', '1': 'Enviada', '2': 'Consolidada'}
+ESTADO_RFQ = {'0': 'Sin enviar', '1': 'Enviada', '2': 'Consolidada'}
+# Necesidades que almacén ya no ve en la mesa de surtido de este módulo.
+FUERA_DE_MESA = ('borrador', 'en_almacen', 'en_compras')
 ESTADO_SOL = {'0': 'En almacén', '2': 'Consolidada', '1': 'Enviada a compras'}
 ESTADO_PO = {'draft': 'Cotización', 'sent': 'Cotización', 'to approve': 'Por aprobar',
              'purchase': 'Comprada', 'done': 'Comprada', 'cancel': 'Cancelada'}
@@ -95,8 +97,53 @@ class MaterialProyecto(models.AbstractModel):
         return ('%s %s' % (self._num(n.medida), n.medida_unidad)) if n.medida and n.medida_unidad else ''
 
     @api.model
+    def _accion_enviar(self):
+        """La acción del botón «Enviar» de la requisición (Studio): crea la solicitud para almacén."""
+        A = self.env['ir.actions.server'].sudo()
+        acc = A.search([('model_id.model', '=', RFQ), ('name', '=', 'action_rfq')], limit=1)
+        if not acc:
+            acc = A.search([('model_id.model', '=', RFQ), ('state', '=', 'code'),
+                            ('code', 'ilike', "env['x_solicitudes'].create")], limit=1)
+        return acc
+
+    @api.model
+    def _enviar_a_almacen(self, rfq):
+        """Hace exactamente lo que el botón «Enviar» de la requisición: la solicitud aparece en
+        SOLICITUDES para almacén. Si algo falla se lanza error y no queda nada a medias."""
+        acc = self._accion_enviar()
+        if not acc:
+            raise UserError("No encontré la acción «Enviar» de las requisiciones. No se envió nada.")
+        acc.with_context(active_model=RFQ, active_id=rfq.id, active_ids=[rfq.id]).run()
+        rfq.invalidate_recordset()
+        Sol = self.env[SOL].sudo()
+        sol = Sol.search([('x_studio_requisicin', '=', rfq.id)], order='id desc', limit=1) \
+            if 'x_studio_requisicin' in Sol._fields else Sol.browse()
+        if rfq[F_RFQ_ESTADO] != '1' or not sol:
+            raise UserError("La requisición no se pudo enviar a almacén. Revisa que todas las piezas "
+                            "tengan cantidad. No se guardó nada.")
+        self.env[NEC].sudo().search([('rfq_ref', '=', rfq.id), ('estado', 'in', ('borrador', 'pendiente'))]) \
+            .write({'estado': 'en_almacen'})
+        return sol
+
+    @api.model
+    def _reconciliar_enviadas(self, necs=None):
+        """Lo que se envió con el «Enviar» de la requisición sale de la mesa de surtido:
+        almacén ya lo tiene en SOLICITUDES y verlo en los dos lados lleva a pedirlo doble."""
+        Nec = self.env[NEC].sudo()
+        cand = (necs if necs is not None else Nec.search([('estado', 'in', ('borrador', 'pendiente'))])) \
+            .filtered(lambda n: n.estado in ('borrador', 'pendiente') and n.rfq_ref)
+        if not cand:
+            return
+        enviadas = set(self.env[RFQ].sudo().browse(list(set(cand.mapped('rfq_ref')))).exists()
+                       .filtered(lambda r: r[F_RFQ_ESTADO] == '1').ids)
+        mover = cand.filtered(lambda n: n.rfq_ref in enviadas)
+        if mover:
+            mover.write({'estado': 'en_almacen'})
+
+    @api.model
     def _sincronizar(self, proyecto):
-        """Las requisiciones por máquina hechas fuera de esta pantalla entran a la mesa."""
+        """Las requisiciones por máquina hechas fuera de esta pantalla se registran como guardadas
+        (sin enviar); al enviarse con su botón «Enviar» pasan a almacén por SOLICITUDES."""
         Nec = self.env[NEC].sudo()
         lineas = self.env[RFQ_LINE].sudo().search([
             ('x_rfq_id.x_studio_proyecto', '=', proyecto.id), ('x_rfq_id.' + F_RFQ_ESTADO, '=', '0')])
@@ -114,7 +161,7 @@ class MaterialProyecto(models.AbstractModel):
                 'proyecto_id': proyecto.id, 'subpartida_id': sub.id, 'product_id': p.id,
                 'cantidad': cant, 'nota': '' if (l.x_name or '') == 'nota' else (l.x_name or ''),
                 'fecha_limite': l.x_fecha_limite or l.x_rfq_id.x_studio_fecha_limite,
-                'rfq_ref': l.x_rfq_id.id, 'rfq_line_ref': l.id,
+                'rfq_ref': l.x_rfq_id.id, 'rfq_line_ref': l.id, 'estado': 'borrador',
             })
         if vals:
             Nec.create(vals)
@@ -343,7 +390,8 @@ class MaterialProyecto(models.AbstractModel):
             necs = Nec.search([('proyecto_id', '=', proyecto.id)])
         elif venta:
             necs = Nec.search([('venta_id', '=', venta.id)])
-        real = {n.rfq_line_ref: n.cantidad for n in necs if n.rfq_line_ref}
+        self._reconciliar_enviadas(necs)
+        real ={n.rfq_line_ref: n.cantidad for n in necs if n.rfq_line_ref}
         linea_de = {n.rfq_line_ref: n.venta_linea_id.id for n in necs if n.rfq_line_ref and n.venta_linea_id}
 
         # --- requisiciones
@@ -519,7 +567,7 @@ class MaterialProyecto(models.AbstractModel):
         """Almacén: cada producto con todas sus partidas juntas."""
         por = OrderedDict()
         for n in necs:
-            if n.estado == 'en_compras':
+            if n.estado in FUERA_DE_MESA:
                 continue
             por.setdefault(n.product_id.id, []).append(n)
         if not por:
@@ -556,6 +604,7 @@ class MaterialProyecto(models.AbstractModel):
         """Contadores de la pantalla de inicio."""
         self._check()
         Nec = self.env[NEC].sudo()
+        self._reconciliar_enviadas()
         return {'por_revisar': Nec.search_count([('estado', '=', 'pendiente')]),
                 'por_pasar': Nec.search_count([('estado', '=', 'por_comprar')]),
                 'es_almacen': self._es_almacen()}
@@ -565,6 +614,7 @@ class MaterialProyecto(models.AbstractModel):
         """Lo que almacén tiene por revisar, de todos los proyectos o de uno, de lo más urgente a lo menos."""
         self._check_almacen()
         Nec = self.env[NEC].sudo()
+        self._reconciliar_enviadas()
         filtro = [('proyecto_id', '=', int(proyecto_id))] if proyecto_id else []
         necs = Nec.search(filtro + [('estado', '=', 'pendiente')], limit=300).sorted(
             lambda n: (n.fecha_limite or fields.Date.to_date('2999-12-31'), n.id))
@@ -601,6 +651,10 @@ class MaterialProyecto(models.AbstractModel):
                 continue
             if n.estado == 'en_compras':
                 raise UserError("%s ya se pasó a compras; ya no se puede cambiar aquí." % n.product_id.display_name)
+            if n.estado in ('borrador', 'en_almacen'):
+                raise UserError("%s no está en la mesa de surtido: %s." % (
+                    n.product_id.display_name,
+                    'se guardó sin enviar' if n.estado == 'borrador' else 'almacén la atiende en Solicitudes'))
             a = d.get('almacen')
             if a is None or a is False:
                 n.write({'estado': 'pendiente', 'cantidad_almacen': 0, 'decidio_id': False, 'decidio_el': False})
@@ -660,7 +714,8 @@ class MaterialProyecto(models.AbstractModel):
                                     else self._partida(n),
                          'cantidad': n.falta(), 'medida': self._medida_txt(n),
                          'por_revisar': n.estado == 'pendiente', 'pedido': n.cantidad,
-                     } for n in lst if n.estado == 'pendiente' or n.falta() > 1e-9])
+                     } for n in lst if n.estado == 'pendiente'
+                         or (n.estado in ('por_comprar', 'en_compras') and n.falta() > 1e-9)])
             out.append(d)
         orden = {'por_pasar': 0, 'revision': 1, 'pedido': 2, 'comprado': 3, 'parcial': 4, 'completo': 5}
         out.sort(key=lambda d: (orden[d['clave']], d['categoria'], d['nombre']))
@@ -723,11 +778,13 @@ class MaterialProyecto(models.AbstractModel):
 
     @api.model
     def pedir_material(self, proyecto_id, subpartida_id, fecha_limite, comentario, lineas, confirmar_fecha=False,
-                       venta_id=False, venta_linea_id=False):
+                       venta_id=False, venta_linea_id=False, enviar=True):
         """Pide material para UNA máquina (o, en refacciones, para UNA refacción vendida), en cantidad real.
 
         Cada renglón queda como necesidad (cantidad real, puede ser fracción) y la
         requisición de Studio se crea como su espejo en piezas enteras.
+        enviar=True: se envía a almacén igual que con el botón «Enviar» de la requisición
+        (la solicitud aparece en SOLICITUDES). enviar=False: queda guardada, sin enviar.
         """
         self._check()
         env = self.env
@@ -793,14 +850,30 @@ class MaterialProyecto(models.AbstractModel):
             vals['x_cotizacin'] = venta.id
             vals['x_cliente_1'] = venta.partner_id.id
         rfq = env[RFQ].sudo().create(vals)
-        rfq.message_post(body="Requisición creada desde Material por proyecto por %s." % env.user.name)
+        rfq.message_post(body="Requisición creada desde Material por proyecto por %s%s." % (
+            env.user.name, '' if enviar else ' (guardada, sin enviar)'))
         env[NEC].sudo().create([{
             'proyecto_id': proyecto.id, 'subpartida_id': sub.id if sub else False, 'product_id': p.id,
             'cantidad': cant, 'medida': medida, 'medida_unidad': unidad or False, 'nota': nota,
             'fecha_limite': fecha_limite, 'rfq_ref': rfq.id, 'rfq_line_ref': linea.id,
             'venta_id': venta_dada.id or False, 'venta_linea_id': refaccion.id or False,
+            'estado': 'pendiente' if enviar else 'borrador',
         } for linea, (p, cant, nota, medida, unidad) in zip(rfq.x_studio_rfq.sorted('id'), limpias)])
-        return {'ok': True, 'id': rfq.id, 'renglones': len(limpias)}
+        sol = self._enviar_a_almacen(rfq) if enviar else env[SOL].browse()
+        return {'ok': True, 'id': rfq.id, 'renglones': len(limpias), 'enviado': bool(enviar),
+                'folio': rfq.x_name or '', 'solicitud': sol.x_name or ''}
+
+    @api.model
+    def enviar_requisicion(self, rfq_id):
+        """Envía a almacén una requisición guardada (lo mismo que su botón «Enviar»)."""
+        self._check()
+        rfq = self.env[RFQ].sudo().browse(int(rfq_id)).exists()
+        if not rfq:
+            raise UserError("La requisición ya no existe.")
+        if rfq[F_RFQ_ESTADO] != '0':
+            raise UserError("La requisición %s ya se había enviado." % (rfq.x_name or ''))
+        sol = self._enviar_a_almacen(rfq)
+        return {'ok': True, 'folio': rfq.x_name or '', 'solicitud': sol.x_name or ''}
 
     # --------------------------------------------- consolidar (botón de Studio)
 
