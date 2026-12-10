@@ -112,7 +112,7 @@ class MaterialProyecto(models.AbstractModel):
         SOLICITUDES para almacén. Si algo falla se lanza error y no queda nada a medias."""
         acc = self._accion_enviar()
         if not acc:
-            raise UserError("No encontré la acción «Enviar» de las requisiciones. No se envió nada.")
+            raise UserError("No encontré la acción «Enviar RFQ» de las requisiciones. No se envió nada.")
         acc.with_context(active_model=RFQ, active_id=rfq.id, active_ids=[rfq.id]).run()
         rfq.invalidate_recordset()
         Sol = self.env[SOL].sudo()
