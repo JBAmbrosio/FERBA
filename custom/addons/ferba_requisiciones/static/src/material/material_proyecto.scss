@@ -31,6 +31,8 @@
     i.fa { line-height: 1; }
     button { font: inherit; color: inherit; }
     h1, h2, h3, p { margin: 0; }
+    // En modo oscuro Odoo pinta los títulos de blanco; aquí van con el color de la pantalla.
+    h1, h2, h3, h4, h5, h6 { color: inherit; }
 
     .mp-wrap { max-width: 1080px; margin: 0 auto; padding: 22px 20px 64px; }
 
