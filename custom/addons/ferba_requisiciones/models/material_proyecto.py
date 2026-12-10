@@ -37,7 +37,7 @@ DIAS_FECHA_RARA = 30
 
 ESTADO_RFQ = {'0': 'Sin enviar', '1': 'Enviada', '2': 'Consolidada'}
 # Necesidades que almacén ya no ve en la mesa de surtido de este módulo.
-FUERA_DE_MESA = ('borrador', 'en_almacen', 'en_compras')
+FUERA_DE_MESA = ('borrador', 'en_almacen', 'en_compras', 'cancelada')
 ESTADO_SOL = {'0': 'En almacén', '2': 'Consolidada', '1': 'Enviada a compras'}
 ESTADO_PO = {'draft': 'Cotización', 'sent': 'Cotización', 'to approve': 'Por aprobar',
              'purchase': 'Comprada', 'done': 'Comprada', 'cancel': 'Cancelada'}
@@ -127,18 +127,37 @@ class MaterialProyecto(models.AbstractModel):
 
     @api.model
     def _reconciliar_enviadas(self, necs=None):
-        """Lo que se envió con el «Enviar» de la requisición sale de la mesa de surtido:
-        almacén ya lo tiene en SOLICITUDES y verlo en los dos lados lleva a pedirlo doble."""
+        """La mesa de surtido sigue a la requisición:
+        - enviada con su «Enviar» (Studio) → sale de la mesa: almacén ya la tiene en SOLICITUDES
+          y verla en los dos lados lleva a pedirla doble;
+        - archivada o borrada → sale de la mesa (cancelada);
+        - desarchivada → regresa: sin enviar queda guardada, enviada queda en Solicitudes."""
         Nec = self.env[NEC].sudo()
-        cand = (necs if necs is not None else Nec.search([('estado', 'in', ('borrador', 'pendiente'))])) \
-            .filtered(lambda n: n.estado in ('borrador', 'pendiente') and n.rfq_ref)
+        abiertas = ('borrador', 'pendiente', 'cancelada')
+        cand = (necs if necs is not None else Nec.search([('estado', 'in', abiertas)])) \
+            .filtered(lambda n: n.estado in abiertas and n.rfq_ref)
         if not cand:
             return
-        enviadas = set(self.env[RFQ].sudo().browse(list(set(cand.mapped('rfq_ref')))).exists()
-                       .filtered(lambda r: r[F_RFQ_ESTADO] == '1').ids)
-        mover = cand.filtered(lambda n: n.rfq_ref in enviadas)
-        if mover:
-            mover.write({'estado': 'en_almacen'})
+        Rfq = self.env[RFQ].sudo()
+        con_activo = 'x_active' in Rfq._fields
+        estado_de = {r.id: r[F_RFQ_ESTADO] for r in Rfq.browse(list(set(cand.mapped('rfq_ref')))).exists()
+                     if not con_activo or r.x_active}
+        cambios = {}
+        for n in cand:
+            st = estado_de.get(n.rfq_ref)
+            if st is None:
+                nuevo = 'cancelada'
+            elif st == '1':
+                nuevo = 'en_almacen'
+            elif n.estado == 'cancelada':
+                nuevo = 'borrador' if st == '0' else n.estado
+            else:
+                nuevo = n.estado
+            if nuevo != n.estado:
+                cambios.setdefault(nuevo, Nec.browse())
+                cambios[nuevo] |= n
+        for nuevo, grupo in cambios.items():
+            grupo.write({'estado': nuevo})
 
     @api.model
     def _sincronizar(self, proyecto):
@@ -651,10 +670,11 @@ class MaterialProyecto(models.AbstractModel):
                 continue
             if n.estado == 'en_compras':
                 raise UserError("%s ya se pasó a compras; ya no se puede cambiar aquí." % n.product_id.display_name)
-            if n.estado in ('borrador', 'en_almacen'):
+            if n.estado in ('borrador', 'en_almacen', 'cancelada'):
                 raise UserError("%s no está en la mesa de surtido: %s." % (
                     n.product_id.display_name,
-                    'se guardó sin enviar' if n.estado == 'borrador' else 'almacén la atiende en Solicitudes'))
+                    {'borrador': 'se guardó sin enviar', 'en_almacen': 'almacén la atiende en Solicitudes',
+                     'cancelada': 'su requisición se archivó o se borró'}[n.estado]))
             a = d.get('almacen')
             if a is None or a is False:
                 n.write({'estado': 'pendiente', 'cantidad_almacen': 0, 'decidio_id': False, 'decidio_el': False})
