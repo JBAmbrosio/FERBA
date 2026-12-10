@@ -36,7 +36,11 @@ class MaterialNecesidad(models.Model):
     # Renglón de la requisición de Studio que la refleja (id simple: el modelo es de Studio).
     rfq_ref = fields.Integer('Requisición', index=True)
     rfq_line_ref = fields.Integer('Renglón de requisición', index=True)
+    # borrador: se guardó sin enviar. en_almacen: se envió con el «Enviar» de la requisición
+    # y almacén la atiende en SOLICITUDES; ninguna de las dos entra a la mesa de surtido.
     estado = fields.Selection([
+        ('borrador', 'Guardada, sin enviar'),
+        ('en_almacen', 'Enviada a almacén (Solicitudes)'),
         ('pendiente', 'Por revisar en almacén'),
         ('surtida', 'Almacén la cubre'),
         ('por_comprar', 'Falta, por pasar a compras'),

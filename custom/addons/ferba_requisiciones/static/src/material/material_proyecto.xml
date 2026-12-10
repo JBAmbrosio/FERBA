@@ -209,19 +209,28 @@
                     <span><b t-esc="w.avisoFecha"/> Revísala; si es correcta, confirma.</span>
                 </div>
                 <div class="mp-guia-pie">
-                    <button class="mp-btn mp-btn-solid mp-btn-grande" t-att-disabled="state.enviando or !w.fecha" t-on-click="() => this.guardarPedido()">
-                        <t t-if="state.enviando">Enviando…</t><t t-elif="w.avisoFecha">Sí, la fecha es correcta</t><t t-else=""><i class="fa fa-paper-plane"/> Enviar a almacén</t>
+                    <button class="mp-btn mp-btn-grande" t-att-disabled="state.enviando or !w.fecha" t-on-click="() => this.guardarPedido(false)">
+                        <t t-if="state.enviando and w.accion === 'guardar'">Guardando…</t><t t-elif="w.avisoFecha">Guardar con esa fecha</t><t t-else=""><i class="fa fa-floppy-o"/> Guardar</t>
+                    </button>
+                    <button class="mp-btn mp-btn-solid mp-btn-grande" t-att-disabled="state.enviando or !w.fecha" t-on-click="() => this.guardarPedido(true)">
+                        <t t-if="state.enviando and w.accion === 'enviar'">Enviando…</t><t t-elif="w.avisoFecha">Enviar con esa fecha</t><t t-else=""><i class="fa fa-paper-plane"/> Enviar a almacén</t>
                     </button>
                 </div>
+                <p class="mp-pie-nota"><b>Guardar</b> deja la requisición sin enviar. <b>Enviar a almacén</b> la manda de una vez: aparece en Solicitudes, no hace falta abrirla y darle «Enviar».</p>
             </section>
 
             <section t-else="" class="mp-paso-cuerpo mp-listo" t-key="'p5'">
-                <span class="mp-listo-ico"><i class="fa fa-check"/></span>
-                <h2>Pedido enviado a almacén</h2>
-                <p><t t-esc="pl(w.hecho.renglones, 'producto', 'productos')"/> para <b t-esc="w.maq.nombre"/>.</p>
+                <span class="mp-listo-ico"><i t-att-class="w.hecho.enviado ? 'fa fa-check' : 'fa fa-floppy-o'"/></span>
+                <h2 t-if="w.hecho.enviado">Pedido enviado a almacén</h2>
+                <h2 t-else="">Requisición guardada, sin enviar</h2>
+                <p><t t-esc="pl(w.hecho.renglones, 'producto', 'productos')"/> para <b t-esc="w.maq.nombre"/>.
+                    <t t-if="w.hecho.enviado"> Requisición <b t-esc="w.hecho.folio"/>: ya aparece en Solicitudes para almacén.</t>
+                    <t t-else=""> Cuando esté lista, envíala desde la pestaña Documentos o con «Enviar» en la requisición.</t>
+                </p>
                 <ol class="mp-sigue">
-                    <li class="hecho"><i class="fa fa-check"/> Tú lo pediste</li>
-                    <li class="actual"><i class="fa fa-archive"/> Almacén revisa qué tiene</li>
+                    <li class="hecho"><i class="fa fa-check"/> <t t-if="w.hecho.enviado">Tú lo pediste</t><t t-else="">Tú lo guardaste</t></li>
+                    <li t-if="!w.hecho.enviado" class="actual"><i class="fa fa-paper-plane"/> Enviarlo a almacén</li>
+                    <li t-att-class="w.hecho.enviado ? 'actual' : ''"><i class="fa fa-archive"/> Almacén revisa qué tiene</li>
                     <li><i class="fa fa-shopping-cart"/> Compras pide lo que falte</li>
                     <li t-if="w.refacciones.length and !w.maquinas.length"><i class="fa fa-truck"/> Sale al cliente: entrega directa o paquetería</li>
                     <li t-else=""><i class="fa fa-wrench"/> Se entrega a taller</li>
@@ -600,13 +609,16 @@
                 <t t-foreach="DOCS" t-as="g" t-key="g.clave">
                     <div t-if="d.docs[g.clave].length" class="mp-tarjeta mp-docs">
                         <h3><i t-att-class="'fa ' + g.icono"/> <t t-esc="g.titulo"/> <span class="mp-cuenta" t-esc="d.docs[g.clave].length"/></h3>
-                        <button t-foreach="d.docs[g.clave]" t-as="doc" t-key="doc.id" class="mp-doc" t-on-click="() => this.abrirDoc(g.modelo, doc.id)">
-                            <span class="mp-doc-folio" t-esc="doc.folio"/>
-                            <span class="mp-doc-det"><t t-esc="doc.detalle"/><t t-if="doc.maquina"> <span class="mp-doc-maq"><i class="fa fa-cog"/> <t t-esc="doc.maquina"/></span></t></span>
-                            <span class="mp-doc-fecha" t-esc="fecha(doc.fecha)"/>
-                            <span t-if="doc.estado" t-att-class="'mp-chip mp-est-' + (doc.clave || 'x')" t-esc="doc.estado"/>
-                            <i class="fa fa-angle-right"/>
-                        </button>
+                        <div t-foreach="d.docs[g.clave]" t-as="doc" t-key="doc.id" class="mp-doc-fila">
+                            <button class="mp-doc" t-on-click="() => this.abrirDoc(g.modelo, doc.id)">
+                                <span class="mp-doc-folio" t-esc="doc.folio"/>
+                                <span class="mp-doc-det"><t t-esc="doc.detalle"/><t t-if="doc.maquina"> <span class="mp-doc-maq"><i class="fa fa-cog"/> <t t-esc="doc.maquina"/></span></t></span>
+                                <span class="mp-doc-fecha" t-esc="fecha(doc.fecha)"/>
+                                <span t-if="doc.estado" t-att-class="'mp-chip mp-est-' + (doc.clave || 'x')" t-esc="doc.estado"/>
+                                <i class="fa fa-angle-right"/>
+                            </button>
+                            <button t-if="g.clave === 'requisiciones' and doc.clave === '0'" class="mp-btn mp-btn-solid mp-btn-chico" t-att-disabled="state.enviando" t-on-click="() => this.enviarRequisicion(doc)"><i class="fa fa-paper-plane"/> Enviar a almacén</button>
+                        </div>
                     </div>
                 </t>
             </section>

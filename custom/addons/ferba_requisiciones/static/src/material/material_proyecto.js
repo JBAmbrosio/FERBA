@@ -190,6 +190,16 @@ export class MaterialProyecto extends Component {
     alternar(id) {
         this.state.abierta = this.state.abierta === id ? null : id;
     }
+    async enviarRequisicion(doc) {
+        if (this.state.enviando) return;
+        this.state.enviando = true;
+        try {
+            const r = await this.orm.call(MODEL, "enviar_requisicion", [doc.id]);
+            this.notification.add(`Requisición ${r.folio} enviada a almacén: ya aparece en Solicitudes.`, { type: "success" });
+            await this.refrescar();
+        } catch (e) { this._err(e); }
+        this.state.enviando = false;
+    }
     abrirDoc(modelo, id) {
         this.action.doAction({
             type: "ir.actions.act_window", res_model: modelo, res_id: id,
@@ -403,10 +413,12 @@ export class MaterialProyecto extends Component {
         m.fecha = ev.target.value;
         m.avisoFecha = "";
     }
-    async guardarPedido() {
+    // enviar=true: va a almacén (aparece en SOLICITUDES). enviar=false: queda guardada, sin enviar.
+    async guardarPedido(enviar) {
         const m = this.state.w;
         if (this.state.enviando) return;
         this.state.enviando = true;
+        m.accion = enviar ? "enviar" : "guardar";
         try {
             const r = await this.orm.call(MODEL, "pedir_material", [
                 m.proyecto.id, m.maq.id || false, m.fecha, m.comentario,
@@ -417,6 +429,7 @@ export class MaterialProyecto extends Component {
                 Boolean(m.avisoFecha),
                 m.venta ? m.venta.id : false,
                 m.maq.linea || false,
+                Boolean(enviar),
             ]);
             if (!r.ok && r.aviso_fecha) {
                 // Fecha fuera de lo normal: se pide confirmarla antes de guardar.
