@@ -45,6 +45,7 @@ class MaterialNecesidad(models.Model):
         ('surtida', 'Almacén la cubre'),
         ('por_comprar', 'Falta, por pasar a compras'),
         ('en_compras', 'En compras'),
+        ('cancelada', 'Requisición archivada o borrada'),
     ], string='Estado', default='pendiente', required=True, index=True)
     cantidad_almacen = fields.Float('Cubre almacén', digits=(16, 4),
                                     help='Lo que el almacenista confirma que tiene, entero o en pedacería.')

@@ -216,7 +216,7 @@
                         <t t-if="state.enviando and w.accion === 'enviar'">Enviando…</t><t t-elif="w.avisoFecha">Enviar con esa fecha</t><t t-else=""><i class="fa fa-paper-plane"/> Enviar a almacén</t>
                     </button>
                 </div>
-                <p class="mp-pie-nota"><b>Guardar</b> deja la requisición sin enviar. <b>Enviar a almacén</b> la manda de una vez: aparece en Solicitudes, no hace falta abrirla y darle «Enviar».</p>
+                <p class="mp-pie-nota"><b>Guardar</b> deja la requisición sin enviar. <b>Enviar a almacén</b> la manda de una vez: aparece en Solicitudes, no hace falta abrirla y darle «Enviar RFQ».</p>
             </section>
 
             <section t-else="" class="mp-paso-cuerpo mp-listo" t-key="'p5'">
@@ -225,7 +225,7 @@
                 <h2 t-else="">Requisición guardada, sin enviar</h2>
                 <p><t t-esc="pl(w.hecho.renglones, 'producto', 'productos')"/> para <b t-esc="w.maq.nombre"/>.
                     <t t-if="w.hecho.enviado"> Requisición <b t-esc="w.hecho.folio"/>: ya aparece en Solicitudes para almacén.</t>
-                    <t t-else=""> Cuando esté lista, envíala desde la pestaña Documentos o con «Enviar» en la requisición.</t>
+                    <t t-else=""> Cuando esté lista, envíala desde la pestaña Documentos o con «Enviar RFQ» en la requisición.</t>
                 </p>
                 <ol class="mp-sigue">
                     <li class="hecho"><i class="fa fa-check"/> <t t-if="w.hecho.enviado">Tú lo pediste</t><t t-else="">Tú lo guardaste</t></li>
