@@ -10,13 +10,29 @@ from odoo.exceptions import UserError
 
 _logger = logging.getLogger(__name__)
 
-# Dos proveedores, a proposito:
+# Un proveedor de IA y un transcriptor local:
 # - ANTHROPIC (Claude) hace TODO el trabajo de lenguaje y vision: chat, veredicto
 #   por imagen y clasificacion. Es mas preciso y alucina menos (decision del
 #   8-oct-2026). La llave vive en el parametro foco.anthropic_api_key.
-# - OPENAI queda SOLO para transcribir audio (Whisper): Claude no transcribe.
-#   Si no se usa el analisis de llamadas de WhatsApp, su llave puede borrarse.
+# - La TRANSCRIPCION la hace cada equipo (laptop y telefono) con Whisper en local
+#   (whisper.cpp, modelo abierto) y a Odoo solo llega el texto (14-dic-2026: ya
+#   no hay cuenta de OpenAI, y Claude no recibe audio). El modelo que bajan los
+#   equipos se define aqui, en `whisper_config`.
+# - OPENAI queda como respaldo HEREDADO: solo se usa si alguien vuelve a poner su
+#   llave, para el audio que todavia llegue de un agente o una app viejos.
 OPENAI_API = 'https://api.openai.com/v1'
+
+# El modelo de Whisper que bajan los equipos. Se baja UNA vez y se verifica por
+# SHA-256 antes de usarlo (lo ejecuta el agente, asi que no se acepta un archivo
+# distinto). small-q5_1 (190 MB) transcribe bien el espanol de una llamada; base
+# (60 MB) es mas rapido y bastante peor. Cambiarlo es cambiar los cuatro
+# parametros foco.whisper_* -los equipos lo bajan en su siguiente envio-.
+WHISPER_DEFAULT = {
+    'modelo': 'ggml-small-q5_1.bin',
+    'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin',
+    'sha256': 'ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb',
+    'bytes': 190085487,
+}
 ANTHROPIC_API = 'https://api.anthropic.com/v1/messages'
 # Reglas de la familia Claude 5 (medidas contra la API el 8-oct-2026):
 # - NO acepta `temperature` (deprecado -> 400).
@@ -206,7 +222,7 @@ class FocoOpenAI(models.AbstractModel):
     desplegar.
     """
     _name = 'foco.openai'
-    _description = 'Cliente de IA para Foco (Claude; OpenAI solo transcripcion)'
+    _description = 'Cliente de IA para Foco (Claude; transcripcion local en cada equipo)'
 
     @api.model
     def _param(self, clave, default=''):
@@ -225,6 +241,24 @@ class FocoOpenAI(models.AbstractModel):
     @api.model
     def configurado(self):
         return bool(self.api_key())
+
+    @api.model
+    def whisper_config(self):
+        """El transcriptor local que usan los equipos: viaja en la configuracion
+        del agente y de la app. Sin llaves: el modelo es publico y se verifica
+        por SHA-256 en el equipo."""
+        try:
+            tam = int(self._param('foco.whisper_bytes', str(WHISPER_DEFAULT['bytes'])))
+        except ValueError:
+            tam = WHISPER_DEFAULT['bytes']
+        return {
+            'motor': 'whisper.cpp',
+            'modelo': self._param('foco.whisper_modelo', WHISPER_DEFAULT['modelo']),
+            'url': self._param('foco.whisper_url', WHISPER_DEFAULT['url']),
+            'sha256': self._param('foco.whisper_sha256', WHISPER_DEFAULT['sha256']).lower(),
+            'bytes': tam,
+            'idioma': self._param('foco.whisper_idioma', 'es'),
+        }
 
     # --------------------------------------------------------- nucleo Anthropic
     @api.model
@@ -386,17 +420,18 @@ class FocoOpenAI(models.AbstractModel):
             mensaje['tool_calls'] = tool_calls
         return mensaje
 
-    # --------------------------------------------------- transcripcion (OpenAI)
+    # ------------------------------------- transcripcion en Odoo (HEREDADA)
     @api.model
     def transcribir(self, wav_bytes, nombre='pista.wav', idioma='es', mime='audio/wav'):
-        """Texto de un audio (WAV 16 kHz mono basta; tambien m4a/mp3). Usa OpenAI
-        (Whisper): Claude no transcribe audio. Levanta UserError si la API falla o
-        si no hay llave de OpenAI."""
+        """Texto de un audio que llego SIN transcribir. Desde el 14-dic-2026 los
+        equipos transcriben en local y mandan el texto; esto solo atiende el
+        audio de un agente o una app viejos, y unicamente si hay llave de OpenAI.
+        Levanta UserError si no la hay o si la API falla."""
         key = self._openai_key()
         if not key:
-            raise UserError('La transcripcion de llamadas usa OpenAI (Whisper); Claude no '
-                            'transcribe audio. Pon una API key de OpenAI en Configuracion solo '
-                            'para esto, o desactiva el analisis de llamadas.')
+            raise UserError('Este audio llego sin transcribir. La transcripcion se hace en '
+                            'cada equipo (Whisper local): hay que actualizar el agente o la '
+                            'app de ese equipo.')
         modelo = self._param('foco.openai_transcribe_model', 'gpt-4o-mini-transcribe')
         try:
             r = requests.post(

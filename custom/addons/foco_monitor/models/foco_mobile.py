@@ -1926,10 +1926,12 @@ class FocoMobileDevice(models.Model):
             guardados.append(uuid)
         return guardados
 
-    def guardar_audio_visita(self, uuid, data, duracion=0, name='visita.m4a'):
-        """Recibe el audio de una visita (lo sube el telefono tras cortar la
-        grabacion) y lo deja PENDIENTE para que la IA lo analice. Solo si el
-        interruptor del servidor esta encendido; dedup por visita."""
+    def guardar_audio_visita(self, uuid, data, duracion=0, name='visita.m4a', texto=None):
+        """Recibe lo grabado en una visita y lo deja PENDIENTE para que la IA lo
+        analice. Desde el 14-dic-2026 el telefono la transcribe en el aparato y
+        manda el `texto` (el audio ya no sale del telefono); una app vieja manda
+        el audio en `data`. Solo si el interruptor del servidor esta encendido;
+        dedup por visita."""
         self.ensure_one()
         if not self.env['foco.settings'].sudo().get_settings().visita_grabar:
             return {'ok': False, 'error': 'off'}
@@ -1937,21 +1939,27 @@ class FocoMobileDevice(models.Model):
             [('device_uuid', '=', uuid), ('device_id', '=', self.id)], limit=1)
         if not visita:
             return {'ok': False, 'error': 'no_visita'}
-        if visita.audio:
+        if visita.audio or visita.transcrito_en_equipo:
             return {'ok': True}          # ya estaba: reenvio
-        visita.write({
-            'audio': base64.b64encode(data or b''), 'audio_name': name or 'visita.m4a',
-            'audio_duracion_s': int(duracion or 0), 'audio_estado': 'pendiente',
-        })
+        vals = {'audio_name': name or 'visita.m4a',
+                'audio_duracion_s': int(duracion or 0), 'audio_estado': 'pendiente'}
+        if texto is not None:
+            vals.update({'transcripcion': texto, 'transcrito_en_equipo': True})
+        else:
+            vals['audio'] = base64.b64encode(data or b'')
+        visita.write(vals)
         return {'ok': True}
 
     def guardar_audio_llamada(self, uuid, data, duracion=0, name='llamada.wav',
-                              started=None, consent=False, origen='whatsapp', contacto=''):
-        """Recibe el WAV de una llamada (WhatsApp o celular) que el telefono sube
-        al colgar y lo deja PENDIENTE para el coaching. Dedup por (telefono, uuid).
-        `contacto` es con quien fue la llamada (nombre/numero) segun lo capto el
-        telefono; sirve para identificar de cual llamada es el coaching. Solo si el
-        interruptor del servidor esta encendido."""
+                              started=None, consent=False, origen='whatsapp', contacto='',
+                              texto=None):
+        """Recibe una llamada (WhatsApp o celular) que el telefono sube al colgar y
+        la deja PENDIENTE para el coaching. Desde el 14-dic-2026 llega el `texto`
+        transcrito en el aparato (el audio ya no sale del telefono); una app vieja
+        manda el WAV en `data`. Dedup por (telefono, uuid). `contacto` es con quien
+        fue la llamada (nombre/numero) segun lo capto el telefono; sirve para
+        identificar de cual llamada es el coaching. Solo si el interruptor del
+        servidor esta encendido."""
         self.ensure_one()
         if not self.env['foco.settings'].sudo().get_settings().coaching_llamadas:
             return {'ok': False, 'error': 'off'}
@@ -1965,11 +1973,10 @@ class FocoMobileDevice(models.Model):
             origen = 'whatsapp'
         Llamada = self.env['foco.llamada'].sudo()
         rec = Llamada.search([('uuid', '=', uuid), ('device_id', '=', self.id)], limit=1)
-        if rec and rec.audio:
+        if rec and (rec.audio or rec.transcrito_en_equipo):
             return {'ok': True}          # ya estaba: reenvio
         vals = {
             'device_id': self.id, 'uuid': uuid,
-            'audio': base64.b64encode(data or b''),
             'audio_name': name or 'llamada.wav',
             'audio_estado': 'pendiente',
             'duration_s': int(duracion or 0),
@@ -1978,6 +1985,10 @@ class FocoMobileDevice(models.Model):
             'es_ejemplo': modo == 'experto',
             'contacto': (contacto or '')[:120],
         }
+        if texto is not None:
+            vals.update({'transcripcion': texto, 'transcrito_en_equipo': True})
+        else:
+            vals['audio'] = base64.b64encode(data or b'')
         if started:
             vals['started_at'] = started
         if rec:

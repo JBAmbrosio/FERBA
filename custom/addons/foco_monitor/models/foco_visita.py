@@ -212,6 +212,10 @@ class FocoVisita(models.Model):
         ('error', 'Error'),
     ], string='Audio', default='sin_audio', index=True)
     transcripcion = fields.Text(string='Transcripcion')
+    transcrito_en_equipo = fields.Boolean(
+        string='Transcrita en el telefono', readonly=True,
+        help='El telefono la transcribio con Whisper en el propio aparato y solo '
+             'subio el texto: el audio no salio del telefono (desde 14-dic-2026).')
     # Transcripcion repartida en turnos vendedor/cliente (JSON [{rol, texto}]) y
     # su render en burbujas tipo chat para la ficha.
     transcripcion_dialogo = fields.Text(string='Dialogo (JSON)')
@@ -228,22 +232,26 @@ class FocoVisita(models.Model):
         self._analizar_audio()
 
     def _analizar_audio(self):
-        """Transcribe el audio de la visita y lo evalua como gerente senior.
-        Guarda fortalezas/debilidades/mejoras y un puntaje. Blindado por visita:
-        si una truena, las demas siguen."""
+        """Evalua la visita como gerente senior. La transcripcion la hace el
+        telefono (Whisper local) y llega ya escrita; solo el audio de una app
+        vieja se intenta transcribir aqui. Guarda fortalezas/debilidades/mejoras
+        y un puntaje. Blindado por visita: si una truena, las demas siguen."""
         OpenAI = self.env['foco.openai']
         if not OpenAI.configurado():
             return
         estatus_lbl = dict(self.env['res.partner']._fields['foco_estatus'].selection)
         for v in self:
-            if not v.audio:
+            if not (v.audio or v.transcrito_en_equipo):
                 continue
             v.audio_estado = 'procesando'
             try:
-                raw = base64.b64decode(v.audio)
-                texto = OpenAI.transcribir(
-                    raw, nombre=v.audio_name or 'visita.m4a', idioma='es', mime='audio/mp4')
-                v.transcripcion = texto or ''
+                if v.transcrito_en_equipo:
+                    texto = v.transcripcion or ''
+                else:
+                    raw = base64.b64decode(v.audio)
+                    texto = OpenAI.transcribir(
+                        raw, nombre=v.audio_name or 'visita.m4a', idioma='es', mime='audio/mp4')
+                    v.transcripcion = texto or ''
                 if not (texto or '').strip():
                     v.audio_estado = 'listo'
                     v.analizado_el = fields.Datetime.now()
@@ -287,7 +295,9 @@ class FocoVisita(models.Model):
     @api.model
     def _cron_analizar_visitas(self):
         """Procesa las visitas con audio pendiente (lo encola el telefono)."""
-        pend = self.search([('audio_estado', '=', 'pendiente'), ('audio', '!=', False)], limit=10)
+        pend = self.search([('audio_estado', '=', 'pendiente'), '|',
+                            ('transcrito_en_equipo', '=', True),
+                            ('audio', '!=', False)], limit=10)
         for v in pend:
             v._analizar_audio()
 

@@ -527,9 +527,10 @@
                             llamadas de WhatsApp» en cada equipo, que solo se pone con
                             el consentimiento firmado de esa persona. Mientras WhatsApp
                             tenga el microfono, el agente graba microfono y bocinas, lo
-                            sube por trozos y Odoo lo transcribe al llegar; al colgar,
-                            el modelo decide trabajo / personal y la transcripcion se
-                            borra. El audio nunca se guarda y nadie lo escucha. Queda el
+                            transcribe en la propia laptop (Whisper, sin internet) y sube
+                            solo el texto; al colgar, el modelo decide trabajo / personal
+                            y la transcripcion se borra. El audio nunca sale del equipo y
+                            nadie lo escucha. Queda el
                             veredicto, el rol del interlocutor y un motivo de 12
                             palabras (en las personales, solo «asunto personal»).
                         </div>

@@ -102,6 +102,10 @@ class FocoLlamada(models.Model):
         ('error', 'Error'),
     ], string='Audio', default='sin_audio', index=True)
     transcripcion = fields.Text(string='Transcripcion')
+    transcrito_en_equipo = fields.Boolean(
+        string='Transcrita en el telefono', readonly=True,
+        help='El telefono la transcribio con Whisper en el propio aparato y solo '
+             'subio el texto: el audio no salio del telefono (desde 14-dic-2026).')
     transcripcion_dialogo = fields.Text(string='Dialogo (JSON)')
     dialogo_html = fields.Html(string='Conversacion', compute='_compute_dialogo_html',
                                sanitize=False)
@@ -162,21 +166,26 @@ class FocoLlamada(models.Model):
         self._analizar_audio()
 
     def _analizar_audio(self):
-        """Transcribe el WAV de la llamada y evalua al vendedor con la rubrica de
-        las visitas. Blindado por llamada: si una truena, las demas siguen."""
+        """Evalua al vendedor con la rubrica de las visitas. La transcripcion la
+        hace el telefono (Whisper local) y llega ya escrita; solo el audio de una
+        app vieja se intenta transcribir aqui. Blindado por llamada: si una
+        truena, las demas siguen."""
         OpenAI = self.env['foco.openai']
         if not OpenAI.configurado():
             return
         for rec in self:
-            if not rec.audio:
+            if not (rec.audio or rec.transcrito_en_equipo):
                 continue
             rec.audio_estado = 'procesando'
             try:
-                raw = base64.b64decode(rec.audio)
-                texto = OpenAI.transcribir(
-                    raw, nombre=rec.audio_name or 'llamada.wav', idioma='es',
-                    mime='audio/wav')
-                rec.transcripcion = texto or ''
+                if rec.transcrito_en_equipo:
+                    texto = rec.transcripcion or ''
+                else:
+                    raw = base64.b64decode(rec.audio)
+                    texto = OpenAI.transcribir(
+                        raw, nombre=rec.audio_name or 'llamada.wav', idioma='es',
+                        mime='audio/wav')
+                    rec.transcripcion = texto or ''
                 # Experto: la transcripcion es el ejemplo para la IA. Se detiene
                 # aqui para NO gastar creditos en el reparto en turnos ni en la
                 # evaluacion. Cubre tambien el caso de transcripcion vacia.
@@ -223,8 +232,10 @@ class FocoLlamada(models.Model):
 
     @api.model
     def _cron_analizar_llamadas(self):
-        """Procesa las llamadas con audio pendiente (lo encola el telefono)."""
-        pend = self.search([('audio_estado', '=', 'pendiente'),
+        """Procesa las llamadas pendientes (las encola el telefono): las que ya
+        llegaron transcritas y, de una app vieja, las que traen audio."""
+        pend = self.search([('audio_estado', '=', 'pendiente'), '|',
+                            ('transcrito_en_equipo', '=', True),
                             ('audio', '!=', False)], limit=10)
         for rec in pend:
             rec._analizar_audio()

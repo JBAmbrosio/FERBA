@@ -44,9 +44,10 @@
                 </header>
                 <sheet>
                     <div class="alert alert-info" role="alert" invisible="not transcript_cleared">
-                        Aqui no hay audio ni transcripcion: el audio se transcribio al
-                        llegar y se descarto, y la transcripcion se borro en cuanto el
-                        modelo decidio. Queda el veredicto, no lo que se dijo.
+                        Aqui no hay audio ni transcripcion: el audio se transcribio en
+                        la propia laptop y nunca salio de ella, y la transcripcion se
+                        borro en cuanto el modelo decidio. Queda el veredicto, no lo
+                        que se dijo.
                     </div>
                     <div class="alert alert-warning" role="alert"
                          invisible="transcript_cleared"

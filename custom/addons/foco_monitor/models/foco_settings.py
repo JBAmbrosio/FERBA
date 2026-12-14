@@ -363,6 +363,9 @@ class FocoSettings(models.Model):
             'bateria_alarma_pct': self.bateria_alarma_pct or 0,
             'bateria_repetir_min': self.bateria_alarma_repetir_min or 0,
             'bateria_silencio': self.bateria_alarma_silencio,
+            # Las llamadas y visitas se transcriben EN EL TELEFONO con Whisper y
+            # solo sube el texto (14-dic-2026). La app vieja ignora esta llave.
+            'transcripcion': self.env['foco.openai'].sudo().whisper_config(),
         }
 
     # ---- analisis de llamadas de WhatsApp (laptop) -----------------------
@@ -493,12 +496,13 @@ class FocoSettings(models.Model):
              'viaja a los equipos: la usa Odoo para el veredicto por vision, el '
              'chat de Tomy y la clasificacion. Es la IA principal.')
     openai_api_key = fields.Char(
-        string='API key de OpenAI (solo transcripcion)', compute='_compute_openai_api_key',
+        string='API key de OpenAI (opcional, heredada)', compute='_compute_openai_api_key',
         inverse='_inverse_openai_api_key',
-        help='Vive en un parametro del sistema (foco.openai_api_key). Nunca '
-             'viaja a los equipos. Solo se usa para TRANSCRIBIR audio de llamadas '
-             '(Whisper): Claude no transcribe. Si no usas el analisis de llamadas, '
-             'puedes dejarla vacia.')
+        help='Ya no hace falta: desde el 14-dic-2026 cada laptop y cada telefono '
+             'transcribe las llamadas en el propio equipo (Whisper local) y a Odoo '
+             'solo llega el texto. Esta llave solo serviria para el audio que '
+             'todavia mande un agente o una app sin actualizar, y para que Tommy '
+             'GPT genere imagenes. Vacia = nada de eso.')
 
     def _compute_anthropic_api_key(self):
         key = self.env['ir.config_parameter'].sudo().get_param('foco.anthropic_api_key') or ''
@@ -595,8 +599,9 @@ class FocoSettings(models.Model):
         para que apagarlo -en general o por equipo- surta efecto en el
         siguiente ciclo, sin reinstalar nada."""
         self.ensure_one()
+        OpenAI = self.env['foco.openai']
         activo = bool(self.call_review_enabled and computer and computer.call_review
-                      and self.env['foco.openai'].configurado())
+                      and OpenAI.configurado())
         return {
             'enabled': activo,
             'apps': self.call_review_apps_list(),
@@ -604,6 +609,10 @@ class FocoSettings(models.Model):
             'aviso': (self.call_review_notice or '').strip(),
             'max_min': self.call_review_max_minutes or 120,
             'chunk_min': self.call_review_chunk_minutes or 3,
+            # El agente transcribe cada trozo en el equipo y manda solo el texto
+            # (14-dic-2026). Un agente viejo ignora esta llave y sigue mandando
+            # audio, que Odoo ya no puede transcribir sin llave de OpenAI.
+            'transcripcion': OpenAI.whisper_config(),
         }
 
     def call_review_allowed(self, computer):
