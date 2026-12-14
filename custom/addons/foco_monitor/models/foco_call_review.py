@@ -242,15 +242,20 @@ class FocoCallReview(models.Model):
         return rec
 
     @api.model
-    def _chunk(self, computer, ref, track, seq, secs, wav_bytes):
-        """Transcribe un trozo y lo suma a su pista. El audio no se guarda:
-        vive en esta peticion y se va con ella. Levanta si la API falla, para
-        que el agente conserve el trozo y lo reintente."""
+    def _chunk(self, computer, ref, track, seq, secs, wav_bytes, texto=None):
+        """Suma un trozo a su pista. Lo normal (desde el 14-dic-2026) es que
+        llegue YA transcrito por el agente (`texto`, puede venir vacio si el
+        trozo era silencio). Si llega audio -agente viejo- se intenta
+        transcribir aqui; el audio no se guarda: vive en esta peticion y se va
+        con ella. Levanta si no se puede, para que el agente conserve el trozo
+        y lo reintente."""
         rec = self._buscar(computer, ref)
         if not rec:
             rec = self._start(computer, ref, '', fields.Datetime.now())
-        texto = self.env['foco.openai'].transcribir(
-            wav_bytes, nombre='%s_%s_%03d.wav' % (ref, track, int(seq or 0)))
+        if texto is None:
+            texto = self.env['foco.openai'].transcribir(
+                wav_bytes, nombre='%s_%s_%03d.wav' % (ref, track, int(seq or 0)))
+        texto = (texto or '').strip()
         campo = 'transcript_otro' if track == 'otro' else 'transcript_empleado'
         previo = rec[campo] or ''
         vals = {

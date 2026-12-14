@@ -686,10 +686,11 @@ class FocoController(http.Controller):
     # ------------------------------------------------ llamadas de WhatsApp
     #
     # Tres pasos por llamada, todos con la llave del equipo: inicio (crea el
-    # registro), trozos de audio (cada uno se transcribe EN ESTA PETICION y el
-    # audio se descarta: nunca se guarda) y fin (se clasifica y la
-    # transcripcion se borra). Si el analisis esta apagado -en general o para
-    # ese equipo- se contesta `disabled` y el agente tira lo que tenga.
+    # registro), trozos (el agente transcribe cada uno EN EL EQUIPO con Whisper
+    # y manda solo el texto; el audio nunca sale de la laptop) y fin (se
+    # clasifica y la transcripcion se borra). Si el analisis esta apagado -en
+    # general o para ese equipo- se contesta `disabled` y el agente tira lo que
+    # tenga.
 
     def _call_review_ok(self, computer):
         settings = request.env['foco.settings'].sudo().get_settings()
@@ -729,14 +730,20 @@ class FocoController(http.Controller):
             secs = int(h.get('X-Foco-Secs') or 0)
         except ValueError:
             seq, secs = 0, 0
-        wav = request.httprequest.get_data()
-        if not ref or not wav:
+        cuerpo = request.httprequest.get_data()
+        # Desde el 14-dic-2026 el agente transcribe en el equipo (Whisper local)
+        # y manda el TEXTO del trozo con `X-Foco-Texto: 1`. Un trozo en silencio
+        # llega vacio y es valido. Sin esa cabecera es audio de un agente viejo.
+        es_texto = (h.get('X-Foco-Texto') or '').strip() == '1'
+        if not ref or (not cuerpo and not es_texto):
             return request.make_json_response({'ok': False, 'error': 'sin_datos'}, status=400)
-        if len(wav) > 40 * 1024 * 1024:
+        tope = 1024 * 1024 if es_texto else 40 * 1024 * 1024
+        if len(cuerpo) > tope:
             return request.make_json_response({'ok': False, 'error': 'demasiado_grande'}, status=413)
+        texto = cuerpo.decode('utf-8', 'replace').replace('\x00', '') if es_texto else None
         try:
             rec, chars = request.env['foco.call.review'].sudo()._chunk(
-                computer, ref, track, seq, secs, wav)
+                computer, ref, track, seq, secs, None if es_texto else cuerpo, texto=texto)
         except Exception as e:
             # El trozo NO se guarda en ningun lado: el agente lo conserva y lo
             # reintenta mas tarde. 503 = "vuelve luego", no "mal pedido".
@@ -1459,9 +1466,11 @@ class FocoController(http.Controller):
         except (TypeError, ValueError):
             dur = 0
         data = request.httprequest.get_data(cache=False, as_text=False) or b''
-        if not uuid or not data:
+        texto = self._texto_transcrito(h, data)
+        if not uuid or (not data and texto is None):
             return request.make_json_response({'error': 'bad_request'}, status=400)
-        res = dev.sudo().guardar_audio_visita(uuid, data, dur, name)
+        res = dev.sudo().guardar_audio_visita(uuid, None if texto is not None else data, dur,
+                                              name, texto=texto)
         return request.make_json_response(res)
 
     @http.route('/foco/mobile/llamada_audio', type='http', auth='public',
@@ -1504,10 +1513,23 @@ class FocoController(http.Controller):
         except Exception:
             contacto = ''
         data = request.httprequest.get_data(cache=False, as_text=False) or b''
-        if not uuid or not data:
+        texto = self._texto_transcrito(h, data)
+        if not uuid or (not data and texto is None):
             return request.make_json_response({'error': 'bad_request'}, status=400)
-        res = dev.sudo().guardar_audio_llamada(uuid, data, dur, name, started, consent, origen, contacto)
+        res = dev.sudo().guardar_audio_llamada(uuid, None if texto is not None else data, dur,
+                                               name, started, consent, origen, contacto,
+                                               texto=texto)
         return request.make_json_response(res)
+
+    @staticmethod
+    def _texto_transcrito(h, data):
+        """Desde el 14-dic-2026 el telefono transcribe en el aparato (Whisper
+        local) y sube el TEXTO con `X-Transcrito: 1` en vez del audio. Devuelve
+        ese texto (puede ser '' si la grabacion era silencio) o None si lo que
+        llego es audio de una app vieja."""
+        if (h.get('X-Transcrito') or '').strip() != '1':
+            return None
+        return (data or b'')[:1024 * 1024].decode('utf-8', 'replace').replace('\x00', '').strip()
 
     @http.route('/foco/mobile/llamada_coaching', type='http', auth='public',
                 methods=['POST'], csrf=False)

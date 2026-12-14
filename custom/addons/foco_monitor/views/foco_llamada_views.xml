@@ -77,7 +77,11 @@
                             <field name="dialogo_html" nolabel="1" readonly="1"/>
                         </page>
                         <page string="Transcripcion" name="transcripcion">
-                            <field name="audio" filename="audio_name" widget="binary"/>
+                            <group invisible="not transcrito_en_equipo">
+                                <field name="transcrito_en_equipo"/>
+                            </group>
+                            <field name="audio" filename="audio_name" widget="binary"
+                                   invisible="transcrito_en_equipo"/>
                             <field name="audio_name" invisible="1"/>
                             <field name="transcripcion" nolabel="1"/>
                         </page>
