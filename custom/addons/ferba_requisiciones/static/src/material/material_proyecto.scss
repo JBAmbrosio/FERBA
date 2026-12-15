@@ -180,7 +180,9 @@
         &:active { transform: scale(.97); }
         &.activa { background: var(--mp-card); color: var(--mp-ink); box-shadow: 0 1px 2px rgba(17, 24, 39, .1); }
     }
-    .mp-panel { display: grid; gap: 10px; animation: mp-in 200ms var(--mp-ease) both; }
+    // minmax(0, 1fr): sin esto la columna crece al texto más largo (un nombre de máquina
+    // largo en Documentos) y la tarjeta se sale de la pantalla, con el botón y la fecha cortados.
+    .mp-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; animation: mp-in 200ms var(--mp-ease) both; }
 
     .mp-nota {
         display: flex; align-items: center; gap: 14px; padding: 14px 16px;
