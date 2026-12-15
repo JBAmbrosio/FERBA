@@ -233,6 +233,9 @@
         .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
         td.cero { color: #b6bcc6; }
     }
+    // «Todo el material» tiene ocho columnas: con 16px por lado medía 1088px y la tarjeta 1025,
+    // así que la columna Estado quedaba cortada en cualquier pantalla.
+    .mp-tabla-ancha { th, td { padding-left: 10px; padding-right: 10px; } }
     .mp-pieza { display: block; font-weight: 600; }
     .mp-clave { display: block; color: var(--mp-muted); font-size: 12.5px; }
     .mp-gris { color: var(--mp-muted); }
