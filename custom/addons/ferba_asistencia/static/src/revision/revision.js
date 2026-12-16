@@ -19,12 +19,15 @@ export class FerbaAsistenciaRevision extends Component {
         this.action = useService("action");
         this.dialog = useService("dialog");
         this.notification = useService("notification");
+        const ctx = (this.props.action && this.props.action.context) || {};
         this.state = useState({
-            tab: "revisar",
+            tab: ctx.ferba_tab || "revisar",
             cargando: true,
             datos: null,
             semana: null,
             cargandoSemana: false,
+            config: null,
+            buscar: "",
             ocupado: {},
             abierto: {},
         });
@@ -32,6 +35,7 @@ export class FerbaAsistenciaRevision extends Component {
         onWillStart(async () => {
             await this.cargar();
             await this.cargarSemana();
+            await this.cargarConfig();
         });
     }
 
@@ -64,9 +68,14 @@ export class FerbaAsistenciaRevision extends Component {
         }
     }
 
+    async cargarConfig() {
+        this.state.config = await this.orm.call(M, "revision_config", []);
+    }
+
     async refrescar() {
         await this.cargar();
         await this.cargarSemana(this.state.semana && this.state.semana.lunes);
+        await this.cargarConfig();
     }
 
     irTab(tab) {
@@ -201,7 +210,43 @@ export class FerbaAsistenciaRevision extends Component {
     quienCheca(q, checa) {
         return this._hacer(q.clave,
             () => this.orm.call(M, "revision_quien_checa", [q.id, checa]),
-            checa ? `${q.empleado} debe checar.` : `${q.empleado} ya no aparece en asistencia.`);
+            checa ? `${q.empleado} debe checar.` : `${q.empleado} pasa a «No usan el checador» (Configuración).`);
+    }
+
+    // ------------------------------------------------------------ configuracion
+    // Sin acentos ni mayusculas: "jose" encuentra "José".
+    _norm(t) {
+        return (t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+    }
+
+    get candidatos() {
+        const c = this.state.config;
+        const q = this._norm(this.state.buscar);
+        if (!c || !q) {
+            return [];
+        }
+        const partes = q.split(/\s+/);
+        return c.checan
+            .filter((e) => {
+                const n = this._norm(`${e.nombre} ${e.puesto} ${e.depto}`);
+                return partes.every((p) => n.includes(p));
+            })
+            .slice(0, 8);
+    }
+
+    noUsaChecador(e) {
+        return this._hacer(`cfg${e.id}`,
+            async () => {
+                await this.orm.call(M, "revision_no_usa_checador", [[e.id], true]);
+                this.state.buscar = "";
+            },
+            `${e.nombre} ya no sale en la revisión.`);
+    }
+
+    vuelveAChecar(e) {
+        return this._hacer(`cfg${e.id}`,
+            () => this.orm.call(M, "revision_no_usa_checador", [[e.id], false]),
+            `${e.nombre} vuelve a salir en la revisión.`);
     }
 
     // ------------------------------------------------------------ semana

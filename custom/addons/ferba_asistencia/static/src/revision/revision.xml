@@ -21,6 +21,11 @@
                                 t-on-click="() => this.irTab('semana')">
                             Corte de la semana
                         </button>
+                        <button class="fr-tab" t-att-class="{'is-on': state.tab === 'config'}"
+                                title="Quién no usa el checador"
+                                t-on-click="() => this.irTab('config')">
+                            <i class="fa fa-cog"/> Configuración
+                        </button>
                     </nav>
                 </header>
 
@@ -184,7 +189,8 @@
                     <!-- Quien checa -->
                     <section t-if="d.quien.length" class="fr-sec fr-entra">
                         <h2>¿Estas personas deben checar? <span class="fr-n" t-esc="d.quien.length"/></h2>
-                        <p class="fr-hint">No han checado en 30 días. Contesta una sola vez: si no checan, dejan de salir como faltas.</p>
+                        <p class="fr-hint">No han checado en 30 días. Contesta una sola vez: si no checan, dejan de salir
+                            (se puede cambiar en Configuración).</p>
                         <div class="fr-card">
                             <div t-foreach="d.quien" t-as="q" t-key="q.clave" class="fr-row">
                                 <div class="fr-who">
@@ -198,6 +204,60 @@
                                     <button class="fr-btn" t-att-disabled="state.ocupado[q.clave]"
                                             t-on-click="() => this.quienCheca(q, true)">Sí debe checar</button>
                                 </div>
+                            </div>
+                        </div>
+                    </section>
+                </t>
+                <t t-elif="state.tab === 'config'">
+                    <!-- ============================== CONFIGURACION -->
+                    <t t-set="cfg" t-value="state.config"/>
+                    <section t-if="cfg" class="fr-sec fr-entra">
+                        <h2>No usan el checador <span class="fr-n" t-esc="cfg.no_checan.length"/></h2>
+                        <p class="fr-hint">No salen en «Por revisar» ni en el corte de la semana, aunque alguna vez
+                            lleguen a checar. Para quien no checa por su puesto: dirección, ventas, sistemas…</p>
+
+                        <div class="fr-agregar">
+                            <i class="fa fa-search"/>
+                            <input type="text" class="fr-texto" t-model="state.buscar"
+                                   placeholder="Escribe un nombre para agregarlo a esta lista…"/>
+                        </div>
+                        <div t-if="state.buscar.trim()" class="fr-card fr-sug">
+                            <div t-foreach="candidatos" t-as="e" t-key="e.id" class="fr-row">
+                                <div class="fr-who">
+                                    <b t-esc="e.nombre"/>
+                                    <span><t t-esc="e.puesto"/><t t-if="e.puesto and e.depto"> · </t><t t-esc="e.depto"/></span>
+                                </div>
+                                <div class="fr-what fr-muted">
+                                    <t t-if="e.marcas">Checó <t t-esc="e.marcas"/> veces en los últimos 30 días</t>
+                                    <t t-else="">No ha checado en 30 días</t>
+                                </div>
+                                <div class="fr-act">
+                                    <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado['cfg' + e.id]"
+                                            t-on-click="() => this.noUsaChecador(e)">Agregar</button>
+                                </div>
+                            </div>
+                            <div t-if="!candidatos.length" class="fr-muted fr-pad">
+                                Nadie con ese nombre entre los que usan el checador.
+                            </div>
+                        </div>
+
+                        <div class="fr-card">
+                            <div t-foreach="cfg.no_checan" t-as="e" t-key="e.id" class="fr-row">
+                                <div class="fr-who">
+                                    <b t-esc="e.nombre"/>
+                                    <span><t t-esc="e.puesto"/><t t-if="e.puesto and e.depto"> · </t><t t-esc="e.depto"/></span>
+                                </div>
+                                <div class="fr-what fr-muted">
+                                    <t t-if="e.marcas">Checó <t t-esc="e.marcas"/> veces en los últimos 30 días (no se revisan)</t>
+                                </div>
+                                <div class="fr-act">
+                                    <button class="fr-btn" t-att-disabled="state.ocupado['cfg' + e.id]"
+                                            title="Vuelve a salir en la revisión y en el corte"
+                                            t-on-click="() => this.vuelveAChecar(e)">Quitar de la lista</button>
+                                </div>
+                            </div>
+                            <div t-if="!cfg.no_checan.length" class="fr-muted fr-pad">
+                                Por ahora todos usan el checador. Busca arriba a quien no lo use.
                             </div>
                         </div>
                     </section>

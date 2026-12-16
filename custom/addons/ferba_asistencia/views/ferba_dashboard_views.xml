@@ -29,6 +29,17 @@
               parent="menu_ferba_asistencia_root"
               action="action_ferba_periodo" sequence="40"/>
 
+    <!-- La misma pantalla, abierta en la pestana Configuracion (quien no usa el checador). -->
+    <record id="action_ferba_revision_config" model="ir.actions.client">
+        <field name="name">Configuracion de asistencia</field>
+        <field name="tag">ferba_asistencia_revision</field>
+        <field name="context">{'ferba_tab': 'config'}</field>
+    </record>
+
+    <menuitem id="menu_ferba_asistencia_config" name="Configuración"
+              parent="menu_ferba_asistencia_root"
+              action="action_ferba_revision_config" sequence="50"/>
+
     <!-- Lo de antes (indicadores, lista por periodo, generar) queda para
          administradores: RH trabaja desde "Revision". -->
     <record id="action_ferba_dashboard" model="ir.actions.client">
