@@ -26,7 +26,7 @@ from markupsafe import Markup
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
-from .hr_attendance import tz_operacion
+from .hr_attendance import hora_corte, tz_operacion
 
 _logger = logging.getLogger(__name__)
 
@@ -73,7 +73,16 @@ class FerbaAsistenciaRevision(models.AbstractModel):
 
     @api.model
     def _tz(self, emp=None):
-        # Una sola zona para todos: la de cada ficha no es confiable (ver tz_operacion).
+        # Las horas se ven en la zona que tiene configurada en su usuario quien
+        # revisa (Jennifer: America/Mazatlan). La de la ficha de cada empleado NO
+        # sirve (11 tienen "UTC", ver tz_operacion); sin zona en el usuario, la de
+        # operacion.
+        nombre = self.env.user.tz
+        if nombre:
+            try:
+                return pytz.timezone(nombre)
+            except pytz.UnknownTimeZoneError:
+                pass
         return tz_operacion(self.env)
 
     @api.model
@@ -108,7 +117,7 @@ class FerbaAsistenciaRevision(models.AbstractModel):
     @api.model
     def _txt_marca(self, att, tz):
         ent = self._loc(att.check_in, tz)
-        if not att.check_out:
+        if not att.check_out or att.ferba_salida_olvidada:
             return '%s %s → sin salida' % (_dia_txt(ent.date()), _hhmm(ent))
         sal = self._loc(att.check_out, tz)
         if sal.date() == ent.date():
@@ -220,8 +229,9 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         # Quien NO usa el checador (Configuracion) no sale en ningun caso, aunque
         # alguna vez cheque: antes solo se filtraba en "no checo" y "¿debe checar?",
         # y una marca suelta suya volvia a sacarlo aqui.
-        # 1) Sin salida: entrada de un dia anterior que nunca se cerro.
-        for a in Att.search([('check_out', '=', False),
+        # 1) Sin salida: entrada de un dia anterior que nunca se cerro, o que el
+        #    checador cerro como "salida olvidada" al registrar su siguiente marca.
+        for a in Att.search(['|', ('check_out', '=', False), ('ferba_salida_olvidada', '=', True),
                              ('employee_id.ferba_controla_asistencia', '=', True)],
                             order='check_in'):
             tz = self._tz(a.employee_id)
@@ -239,6 +249,7 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                 'entrada': _hhmm(ent), 'entrada_sug': h_ini, 'salida_sug': h_fin,
                 # Una "entrada" de la tarde casi siempre fue su salida (no checo al llegar).
                 'tarde': ent.hour >= 12,
+                'olvidada': bool(a.ferba_salida_olvidada),
             })
 
         # 2) Al reves: cadenas de marcas que pasan de un dia a otro.
@@ -345,8 +356,11 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         desde = self._desde(hoy)
         casos = self._casos(desde, hoy - timedelta(days=1), todas_abiertas=True)
         total = sum(len(v) for v in casos.values())
+        tz = self._tz()
         return dict(casos, total=total, desde_txt=_dia_txt(desde),
-                    hoy_txt=_dia_txt(hoy))
+                    hoy_txt=_dia_txt(hoy), hora_txt=_hhmm(datetime.now(tz)),
+                    zona=tz.zone.split('/')[-1].replace('_', ' '),
+                    zona_usuario=bool(self.env.user.tz))
 
     @api.model
     def _semana_por_defecto(self, hoy):
@@ -723,7 +737,8 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                     'depto': e.department_id.name or ''}
 
         return {'no_checan': [fila(e) for e in todos if not e.ferba_controla_asistencia],
-                'checan': [fila(e) for e in todos if e.ferba_controla_asistencia]}
+                'checan': [fila(e) for e in todos if e.ferba_controla_asistencia],
+                'zona_txt': self._tz().zone, 'hora_corte': hora_corte(self.env)}
 
     @api.model
     def revision_no_usa_checador(self, emp_ids, no_usa=True):

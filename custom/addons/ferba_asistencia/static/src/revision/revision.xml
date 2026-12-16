@@ -9,6 +9,8 @@
                         <h1>Revisión de asistencia</h1>
                         <p class="fr-sub" t-if="state.datos">
                             Desde el <t t-esc="state.datos.desde_txt"/> · hoy <t t-esc="state.datos.hoy_txt"/>
+                            <span t-att-title="state.datos.zona_usuario ? 'Las horas se muestran en la zona horaria configurada en tu usuario (Preferencias)' : 'Tu usuario no tiene zona horaria: se usa la del checador'">
+                                · horas de <t t-esc="state.datos.zona"/></span>
                         </p>
                     </div>
                     <nav class="fr-tabs">
@@ -52,7 +54,8 @@
                                     <span><t t-esc="r.dia_txt"/><t t-if="r.anio"> <t t-esc="r.anio"/></t></span>
                                 </div>
                                 <div class="fr-what">
-                                    <div>Checó a las <b t-esc="r.entrada"/> y no volvió a checar.</div>
+                                    <div t-if="r.olvidada">Checó a las <b t-esc="r.entrada"/> y no checó su salida; su siguiente marca ya contó como entrada.</div>
+                                    <div t-else="">Checó a las <b t-esc="r.entrada"/> y no volvió a checar.</div>
                                     <label class="fr-check">
                                         <input type="checkbox" t-att-checked="r.fueSalida"
                                                t-on-change="() => this.toggleFueSalida(r)"/>
@@ -259,6 +262,18 @@
                             <div t-if="!cfg.no_checan.length" class="fr-muted fr-pad">
                                 Por ahora todos usan el checador. Busca arriba a quien no lo use.
                             </div>
+                        </div>
+                    </section>
+                    <section t-if="cfg" class="fr-sec">
+                        <h2>Cómo cuenta el checador</h2>
+                        <div class="fr-card fr-pad fr-reglas">
+                            <p><b>Si alguien olvida checar su salida</b>, su siguiente marca de otro día cuenta como
+                                <b>entrada</b>. Antes cerraba la del día anterior y desde ahí sus marcas quedaban al revés
+                                (entraba en la tarde, salía en la mañana) hasta que checaba dos veces.</p>
+                            <p>La salida olvidada aparece en «Por revisar» → <i>Olvidaron checar la salida</i>, para poner la hora real.</p>
+                            <p class="fr-muted">Las horas de esta pantalla se muestran en la zona horaria de tu usuario
+                                (<t t-esc="cfg.zona_txt"/>). El día del checador empieza a las <t t-esc="cfg.hora_corte"/>:00:
+                                una salida antes de esa hora todavía es del día anterior.</p>
                         </div>
                     </section>
                 </t>

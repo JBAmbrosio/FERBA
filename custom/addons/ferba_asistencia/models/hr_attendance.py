@@ -7,6 +7,8 @@ corrija en linea y las valide. No toca la nomina: solo agrega el control de
 calidad del dato encima del modulo nativo de Asistencias.
 """
 
+from datetime import timedelta
+
 import pytz
 
 from odoo import api, fields, models
@@ -17,6 +19,10 @@ from odoo.exceptions import UserError
 # asi que el umbral anterior de 12 h llenaba la revision de jornadas reales.
 UMBRAL_HORAS = 14.0
 TZ_DEFAULT = 'America/Mazatlan'
+# El "dia" del checador empieza a esta hora (local), no a medianoche: una salida a
+# las 00:19 (Rodolfo, sep-2026) sigue siendo del dia anterior. Medido jun-dic 2026:
+# nadie entra antes de las 06:00 y ninguna salida real pasa de la 01:00.
+HORA_CORTE_DEFAULT = 4
 
 
 def tz_operacion(env):
@@ -33,6 +39,22 @@ def tz_operacion(env):
         return pytz.timezone(nombre)
     except pytz.UnknownTimeZoneError:
         return pytz.timezone(TZ_DEFAULT)
+
+
+def hora_corte(env):
+    """Hora local en que arranca el dia del checador (parametro ferba_asistencia.hora_corte)."""
+    valor = env['ir.config_parameter'].sudo().get_param('ferba_asistencia.hora_corte')
+    try:
+        return min(max(int(valor), 0), 12) if valor not in (None, False, '') else HORA_CORTE_DEFAULT
+    except (TypeError, ValueError):
+        return HORA_CORTE_DEFAULT
+
+
+def dia_operacion(env, dt_utc, tz=None, corte=None):
+    """Dia del checador al que pertenece un instante (UTC naive)."""
+    tz = tz or tz_operacion(env)
+    corte = hora_corte(env) if corte is None else corte
+    return (pytz.UTC.localize(dt_utc).astimezone(tz) - timedelta(hours=corte)).date()
 
 
 class HrAttendance(models.Model):
@@ -53,6 +75,14 @@ class HrAttendance(models.Model):
     # motivo = texto para leer en la fila, con el numero de horas cuando aplica.
     motivo_revision = fields.Char(
         string='Motivo de revision', compute='_compute_revision', store=True)
+    # El checador cierra asi una entrada de un dia anterior cuando la persona vuelve a
+    # checar: su marca nueva cuenta como ENTRADA y esta queda con 0 h para que RH le
+    # ponga la salida real. Antes la marca nueva la cerraba (24 h) y todo lo que
+    # seguia quedaba al reves hasta que la persona checaba dos veces.
+    ferba_salida_olvidada = fields.Boolean(
+        string='Salida olvidada', default=False, copy=False, index=True, readonly=True,
+        help='No checo su salida: el checador cerro esta entrada al registrar su '
+             'siguiente marca de otro dia. Falta poner la hora real de salida.')
     validada = fields.Boolean(
         string='Validada', default=False, index=True, copy=False,
         help='RH reviso esta asistencia y queda lista para la nomina.')
@@ -60,13 +90,15 @@ class HrAttendance(models.Model):
                                    readonly=True, copy=False)
     validada_el = fields.Datetime(string='Validada el', readonly=True, copy=False)
 
-    @api.depends('check_in', 'check_out', 'worked_hours')
+    @api.depends('check_in', 'check_out', 'worked_hours', 'ferba_salida_olvidada')
     def _compute_revision(self):
         tz = tz_operacion(self.env)
         for a in self:
             tipo = False
             motivo = ''
-            if a.check_in and not a.check_out:
+            if a.ferba_salida_olvidada:
+                tipo, motivo = 'sin_salida', 'Olvidó checar la salida'
+            elif a.check_in and not a.check_out:
                 tipo, motivo = 'sin_salida', 'Sin salida'
             elif a.check_out:
                 wh = a.worked_hours or 0.0
@@ -136,6 +168,12 @@ class HrAttendance(models.Model):
         # Si cambia la fecha hacia un periodo cerrado, tambien se frena.
         if 'check_in' in vals:
             self._avisa_periodo_cerrado()
+        # Le pusieron una salida real a una salida olvidada: deja de estar pendiente.
+        if 'check_out' in vals and 'ferba_salida_olvidada' not in vals:
+            corregidas = self.filtered(
+                lambda a: a.ferba_salida_olvidada and a.check_out and a.check_out != a.check_in)
+            if corregidas:
+                corregidas.write({'ferba_salida_olvidada': False})
         return res
 
     def unlink(self):

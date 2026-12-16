@@ -94,6 +94,12 @@ class FerbaChecadorEvento(models.Model):
             return None, None
         try:
             with self.env.cr.savepoint():
+                # Entrada abierta de un dia anterior = no checo su salida: esta marca es
+                # una entrada nueva (la regla vive en ferba_asistencia; sin ese modulo
+                # se queda el interruptor de siempre).
+                if abierta and hasattr(emp, '_ferba_cerrar_salida_olvidada') \
+                        and emp._ferba_cerrar_salida_olvidada(fecha):
+                    abierta = Asistencia
                 if abierta:
                     abierta.write({'check_out': fecha, 'out_mode': 'kiosk'})
                     return abierta, 'salida'

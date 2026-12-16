@@ -148,7 +148,7 @@ class FerbaAsistenciaDia(models.Model):
             agg = por_emp_dia.setdefault(clave, {'horas': 0.0, 'n': 0, 'abierta': False})
             agg['horas'] += m.worked_hours or 0.0
             agg['n'] += 1
-            if not m.check_out:
+            if not m.check_out or m.ferba_salida_olvidada:
                 agg['abierta'] = True
 
         # --- Permisos aprobados del rango, por (empleado, dia) ---
