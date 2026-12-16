@@ -180,6 +180,7 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         ini = self._a_utc(desde, '00:00', tz0) - timedelta(days=2)
         fin = self._a_utc(hasta + timedelta(days=1), '00:00', tz0) + timedelta(days=1)
         cands = Att.search([('check_out', '!=', False), ('validada', '=', False),
+                            ('employee_id.ferba_controla_asistencia', '=', True),
                             ('check_in', '>=', ini), ('check_in', '<', fin)],
                            order='employee_id, check_in')
         por_emp = {}
@@ -216,8 +217,13 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         hoy = self._hoy()
         casos = {'sin_salida': [], 'cadenas': [], 'largas': [], 'no_checo': [], 'quien': []}
 
+        # Quien NO usa el checador (Configuracion) no sale en ningun caso, aunque
+        # alguna vez cheque: antes solo se filtraba en "no checo" y "¿debe checar?",
+        # y una marca suelta suya volvia a sacarlo aqui.
         # 1) Sin salida: entrada de un dia anterior que nunca se cerro.
-        for a in Att.search([('check_out', '=', False)], order='check_in'):
+        for a in Att.search([('check_out', '=', False),
+                             ('employee_id.ferba_controla_asistencia', '=', True)],
+                            order='check_in'):
             tz = self._tz(a.employee_id)
             ent = self._loc(a.check_in, tz)
             if ent.date() >= self._hoy(tz):
@@ -253,6 +259,7 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         tz0 = self._tz()
         largas = Att.search([
             ('check_out', '!=', False), ('validada', '=', False),
+            ('employee_id.ferba_controla_asistencia', '=', True),
             ('worked_hours', '>=', UMBRAL_LARGA),
             ('check_in', '>=', self._a_utc(desde, '00:00', tz0) - timedelta(days=1)),
             ('check_in', '<', self._a_utc(hasta + timedelta(days=1), '00:00', tz0) + timedelta(days=1)),
@@ -689,11 +696,51 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         if not emp:
             raise UserError('Empleado no encontrado.')
         if checa:
-            emp.write({'ferba_checa_confirmado': True})
+            emp.sudo().write({'ferba_checa_confirmado': True})
             self._bitacora(emp, 'Debe checar (lo confirmo %s)' % self.env.user.name)
         else:
-            emp.write({'ferba_controla_asistencia': False, 'ferba_checa_confirmado': False})
-            self._bitacora(emp, 'No checa: sale del control de asistencia (%s)' % self.env.user.name)
+            self.revision_no_usa_checador([emp.id], True)
+        return True
+
+    # ------------------------------------------------------------------
+    # Configuracion: quien no usa el checador
+    # ------------------------------------------------------------------
+    @api.model
+    def revision_config(self):
+        """Empleados activos partidos en los que usan el checador y los que no,
+        con cuantas veces checaron en los ultimos 30 dias (para decidir)."""
+        self._exigir_grupo()
+        todos = self.env['hr.employee'].search([], order='name')
+        desde = fields.Datetime.now() - timedelta(days=DIAS_SIN_CHECAR)
+        grupos = self.env['hr.attendance']._read_group(
+            [('employee_id', 'in', todos.ids), ('check_in', '>=', desde)],
+            groupby=['employee_id'], aggregates=['__count'])
+        marcas = {emp.id: n for emp, n in grupos}
+
+        def fila(e):
+            return {'id': e.id, 'nombre': e.name, 'marcas': marcas.get(e.id, 0),
+                    'puesto': e.job_title or e.job_id.name or '',
+                    'depto': e.department_id.name or ''}
+
+        return {'no_checan': [fila(e) for e in todos if not e.ferba_controla_asistencia],
+                'checan': [fila(e) for e in todos if e.ferba_controla_asistencia]}
+
+    @api.model
+    def revision_no_usa_checador(self, emp_ids, no_usa=True):
+        """Mete o saca personas de "No usan el checador". Quien no lo usa no sale
+        en la revision ni en el corte; quien vuelve queda confirmado como que debe
+        checar (no se le vuelve a preguntar)."""
+        self._exigir_grupo()
+        emps = self.env['hr.employee'].browse([int(i) for i in emp_ids]).exists()
+        for emp in emps:
+            if no_usa and emp.ferba_controla_asistencia:
+                # sudo: solo estos dos campos, y la puerta es el grupo de arriba.
+                emp.sudo().write({'ferba_controla_asistencia': False, 'ferba_checa_confirmado': False})
+                self._bitacora(emp, 'No usa el checador: deja de salir en la revision de asistencia (%s)'
+                               % self.env.user.name)
+            elif not no_usa and not emp.ferba_controla_asistencia:
+                emp.sudo().write({'ferba_controla_asistencia': True, 'ferba_checa_confirmado': True})
+                self._bitacora(emp, 'Vuelve a usar el checador (%s)' % self.env.user.name)
         return True
 
     # ------------------------------------------------------------------
