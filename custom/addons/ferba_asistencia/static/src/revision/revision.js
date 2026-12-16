@@ -226,11 +226,14 @@ export class FerbaAsistenciaRevision extends Component {
             return [];
         }
         const partes = q.split(/\s+/);
+        const porNombre = (e) => partes.every((p) => this._norm(e.nombre).includes(p));
+        // Tambien encuentra por puesto o area ("ventas"), pero el nombre va primero.
         return c.checan
             .filter((e) => {
                 const n = this._norm(`${e.nombre} ${e.puesto} ${e.depto}`);
                 return partes.every((p) => n.includes(p));
             })
+            .sort((a, b) => Number(porNombre(b)) - Number(porNombre(a)))
             .slice(0, 8);
     }
 
