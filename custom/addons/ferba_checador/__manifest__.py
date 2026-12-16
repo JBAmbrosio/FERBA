@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Checador',
-    'version': '19.0.1.2.0',
+    'version': '19.0.1.2.1',
     'summary': 'Checador en tableta con app propia: la tableta se da de alta una '
                'vez con un codigo y marca entradas y salidas con foto y NIP, sin '
                'usuario de Odoo y sin direccion publica.',
