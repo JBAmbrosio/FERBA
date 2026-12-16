@@ -7,11 +7,32 @@ corrija en linea y las valide. No toca la nomina: solo agrega el control de
 calidad del dato encima del modulo nativo de Asistencias.
 """
 
+import pytz
+
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-# Jornada mas larga que esto = casi seguro falto una marca (no un turno real).
-UMBRAL_HORAS = 12.0
+# Una marca en el MISMO dia mas larga que esto = casi seguro falto una marca.
+# Medido en diciembre de 2026: el taller marca 06:50-19:30 (12.7 h) todos los dias,
+# asi que el umbral anterior de 12 h llenaba la revision de jornadas reales.
+UMBRAL_HORAS = 14.0
+TZ_DEFAULT = 'America/Mazatlan'
+
+
+def tz_operacion(env):
+    """Zona horaria del checador, la misma para todos.
+
+    NO se usa la zona de cada empleado: medido en produccion (16-dic-2026), todos
+    los que checan estan en Culiacan, pero 11 tienen "UTC" en su ficha, otros
+    Chihuahua o Los Angeles, y un horario esta en UTC. Con esa zona una salida
+    a las 19:30 caia "al dia siguiente" y una hora capturada a las 08:00 se
+    guardaba como la 01:00. Se cambia con el parametro ferba_asistencia.tz.
+    """
+    nombre = env['ir.config_parameter'].sudo().get_param('ferba_asistencia.tz') or TZ_DEFAULT
+    try:
+        return pytz.timezone(nombre)
+    except pytz.UnknownTimeZoneError:
+        return pytz.timezone(TZ_DEFAULT)
 
 
 class HrAttendance(models.Model):
@@ -24,6 +45,7 @@ class HrAttendance(models.Model):
     tipo_revision = fields.Selection(
         selection=[
             ('sin_salida', 'Sin salida'),
+            ('cruzada', 'Pasa de un dia a otro'),
             ('jornada_larga', 'Jornada muy larga'),
             ('sin_horas', 'Sin horas'),
         ],
@@ -40,6 +62,7 @@ class HrAttendance(models.Model):
 
     @api.depends('check_in', 'check_out', 'worked_hours')
     def _compute_revision(self):
+        tz = tz_operacion(self.env)
         for a in self:
             tipo = False
             motivo = ''
@@ -47,7 +70,14 @@ class HrAttendance(models.Model):
                 tipo, motivo = 'sin_salida', 'Sin salida'
             elif a.check_out:
                 wh = a.worked_hours or 0.0
-                if wh > UMBRAL_HORAS:
+                dia_in = pytz.UTC.localize(a.check_in).astimezone(tz).date()
+                dia_out = pytz.UTC.localize(a.check_out).astimezone(tz).date()
+                if dia_in != dia_out:
+                    # El checador es un interruptor: una salida olvidada hace que la
+                    # siguiente marca cierre la vieja y todo quede al reves.
+                    tipo = 'cruzada'
+                    motivo = 'Pasa de un dia a otro (%.1f h)' % wh
+                elif wh >= UMBRAL_HORAS:
                     tipo = 'jornada_larga'
                     motivo = 'Jornada muy larga (%.1f h)' % wh
                 elif wh <= 0.0:

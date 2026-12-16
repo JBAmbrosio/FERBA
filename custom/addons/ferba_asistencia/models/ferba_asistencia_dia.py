@@ -18,6 +18,8 @@ import pytz
 
 from odoo import api, fields, models
 
+from .hr_attendance import tz_operacion
+
 # Trabajo menos que esta fraccion de lo esperado (y marco algo) = jornada corta.
 FRACCION_CORTA = 0.75
 
@@ -58,6 +60,15 @@ class FerbaAsistenciaDia(models.Model):
         ],
         string='Estado', index=True)
 
+    # Lo que RH decidio de un dia "ausente". Regenerar el periodo NO lo borra
+    # (generar_periodo solo reescribe las columnas de arriba).
+    revision = fields.Selection(
+        selection=[('falta', 'Falta'), ('justificada', 'Justificada')],
+        string='Revision de RH', index=True, copy=False)
+    revision_nota = fields.Char(string='Motivo', copy=False)
+    revision_por = fields.Many2one('res.users', string='Revisado por', readonly=True, copy=False)
+    revision_el = fields.Datetime(string='Revisado el', readonly=True, copy=False)
+
     _empleado_dia_unico = models.Constraint(
         'unique(employee_id, fecha)',
         'Ya existe el renglon de ese empleado en ese dia.',
@@ -72,7 +83,7 @@ class FerbaAsistenciaDia(models.Model):
     def action_ver_marcas(self):
         """Abre las marcas (hr.attendance) de ese empleado y dia."""
         self.ensure_one()
-        tz = pytz.timezone(self.employee_id.tz or 'America/Mazatlan')
+        tz = tz_operacion(self.env)
         ini = tz.localize(datetime.combine(self.fecha, datetime.min.time()))
         fin = ini + timedelta(days=1)
         ini_utc = ini.astimezone(pytz.UTC).replace(tzinfo=None)
@@ -106,6 +117,11 @@ class FerbaAsistenciaDia(models.Model):
             else self.env['hr.employee'].search([
                 ('active', '=', True), ('ferba_controla_asistencia', '=', True)])
         empleados = empleados.filtered('resource_calendar_id')
+        if not employee_ids:
+            # Quien dejo de controlar asistencia (RH dijo "no checa") sale de la lista
+            # del rango; si no, seguiria saliendo como ausente en el corte.
+            self.search([('fecha', '>=', fecha_inicio), ('fecha', '<=', fecha_fin),
+                         ('employee_id', 'not in', empleados.ids)]).unlink()
         if not empleados:
             return 0
 
@@ -123,10 +139,10 @@ class FerbaAsistenciaDia(models.Model):
             ('check_in', '>=', fields.Datetime.to_string(pad_ini)),
             ('check_in', '<', fields.Datetime.to_string(pad_fin)),
         ])
+        tz = tz_operacion(self.env)
         por_emp_dia = {}  # (emp_id, date) -> {'horas':.., 'n':.., 'abierta':bool}
         for m in marcas:
             emp = m.employee_id
-            tz = pytz.timezone(emp.tz or 'America/Mazatlan')
             local = pytz.UTC.localize(m.check_in).astimezone(tz)
             clave = (emp.id, local.date())
             agg = por_emp_dia.setdefault(clave, {'horas': 0.0, 'n': 0, 'abierta': False})
@@ -139,7 +155,9 @@ class FerbaAsistenciaDia(models.Model):
         permiso_dia = set()  # (emp_id, date) con permiso aprobado que cubre el dia
         Leave = self.env.get('hr.leave')
         if Leave is not None:
-            permisos = Leave.search([
+            # sudo: RH puede no tener permisos de Ausencias y entonces las reglas
+            # le esconderian vacaciones ajenas (saldrian como "no checo").
+            permisos = Leave.sudo().search([
                 ('employee_id', 'in', empleados.ids),
                 ('state', '=', 'validate'),
                 ('date_from', '<=', fields.Datetime.to_string(
@@ -149,7 +167,6 @@ class FerbaAsistenciaDia(models.Model):
             ])
             for lv in permisos:
                 emp = lv.employee_id
-                tz = pytz.timezone(emp.tz or 'America/Mazatlan')
                 ini = pytz.UTC.localize(lv.date_from).astimezone(tz).date()
                 fin = pytz.UTC.localize(lv.date_to).astimezone(tz).date()
                 dd = max(ini, fecha_inicio)
@@ -180,6 +197,7 @@ class FerbaAsistenciaDia(models.Model):
             existentes[(r.employee_id.id, r.fecha)] = r
 
         total = 0
+        nuevos = {}
         for emp in empleados:
             cal = emp.resource_calendar_id
             for dia in dias:
@@ -224,11 +242,56 @@ class FerbaAsistenciaDia(models.Model):
                 }
                 reg = existentes.get((emp.id, dia))
                 if reg:
-                    reg.write(vals)
+                    # La pantalla de revision regenera su ventana en cada carga:
+                    # escribir solo lo que cambio la mantiene rapida.
+                    cambios = {k: v for k, v in vals.items()
+                               if k not in ('fecha', 'employee_id')
+                               and (abs((reg[k] or 0.0) - v) > 0.001
+                                    if isinstance(v, float) else reg[k] != v)}
+                    if cambios:
+                        reg.write(cambios)
                 else:
-                    self.create(vals)
+                    nuevos[(emp.id, dia)] = vals
                 total += 1
+        self._crear_filas(nuevos, empleados)
         return total
+
+    def _crear_filas(self, nuevos, empleados):
+        """Crea las filas que faltan sin chocar con otra transaccion.
+
+        La pantalla de revision, el cron y otra pestana pueden generar los mismos
+        dias al mismo tiempo. Un INSERT normal tronaria con "ya existe el renglon";
+        ON CONFLICT DO NOTHING, con el aislamiento de Odoo (REPEATABLE READ), lo
+        convierte en un error de serializacion que Odoo reintenta solo, y en el
+        reintento la fila ya se ve y se actualiza.
+        """
+        if not nuevos:
+            return
+        por_emp = {e.id: e for e in empleados}
+        claves = list(nuevos)
+        self.flush_model()
+        self.env.cr.execute("""
+            INSERT INTO ferba_asistencia_dia
+                   (employee_id, fecha, department_id, company_id,
+                    create_uid, create_date, write_uid, write_date)
+            SELECT t.e, t.f, NULLIF(t.d, 0), NULLIF(t.c, 0),
+                   %(uid)s, now() AT TIME ZONE 'UTC', %(uid)s, now() AT TIME ZONE 'UTC'
+              FROM unnest(%(emps)s::int[], %(fechas)s::date[], %(deps)s::int[], %(cias)s::int[])
+                   AS t(e, f, d, c)
+            ON CONFLICT (employee_id, fecha) DO NOTHING
+            RETURNING id, employee_id, fecha
+        """, {
+            'uid': self.env.uid,
+            'emps': [k[0] for k in claves],
+            'fechas': [k[1] for k in claves],
+            'deps': [por_emp[k[0]].department_id.id or 0 for k in claves],
+            'cias': [por_emp[k[0]].company_id.id or 0 for k in claves],
+        })
+        for fila_id, emp_id, fecha in self.env.cr.fetchall():
+            vals = dict(nuevos[(emp_id, fecha)])
+            vals.pop('fecha')
+            vals.pop('employee_id')
+            self.browse(fila_id).write(vals)
 
     # ------------------------------------------------------------------
     # Tareas automaticas (cron)

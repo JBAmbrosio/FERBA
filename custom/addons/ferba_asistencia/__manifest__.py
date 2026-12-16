@@ -1,23 +1,23 @@
 {
     'name': 'FERBA - Control de Asistencia',
-    'version': '19.0.3.2.1',
-    'summary': 'Centro de control de asistencia: detecta marcas incompletas y '
-               'ausencias, permite corregirlas y validarlas para la nomina, sin Excel.',
+    'version': '19.0.4.0.2',
+    'summary': 'Revision de asistencia para RH: lo que hay que arreglar antes del '
+               'corte y el corte de la semana, sin Excel.',
     'description': """
 FERBA - Control de Asistencia
 =============================
 El checador alimenta las asistencias de Odoo, pero cuando alguien olvida marcar
 entrada o salida las horas salen mal. Este modulo le da a RH UN solo lugar para:
 
-- Ver las asistencias que NECESITAN REVISION (sin salida, jornada absurda,
-  sin horas) con el motivo, en tiempo real.
-- Corregir la entrada/salida EN LINEA (adios al Excel de ida y vuelta).
-- VALIDAR cada asistencia cuando queda bien, para que la nomina salga limpia.
-- LISTA DE PERIODO: reconstruye el periodo completo (cada empleado, cada dia)
-  cruzando el horario con las marcas para detectar a quien NO marco (ausente),
-  quien marco a medias (incompleto), descansos, festivos y permisos.
+- REVISION (inicio): solo lo que hay que arreglar, cada caso con su boton:
+  olvidaron checar la salida; el checador quedo al reves (es un interruptor:
+  una salida olvidada invierte las marcas siguientes, "Acomodar" las vuelve a
+  emparejar por dia); mas de 14 horas en un dia; no checaron (trabajo, falta o
+  justificada); y quien no ha checado en 30 dias se pregunta una sola vez.
+- CORTE DE LA SEMANA: horas por persona y dia, aprobar (candado) e imprimir.
 
-Se apoya en el modulo nativo de Asistencias; no cambia la nomina.
+Cada correccion queda anotada en la ficha del empleado. Los indicadores y la
+lista por periodo quedan en "Avanzado" (solo administradores).
 """,
     'author': 'FERBA',
     'category': 'Human Resources/Attendances',
@@ -39,6 +39,9 @@ Se apoya en el modulo nativo de Asistencias; no cambia la nomina.
             'ferba_asistencia/static/src/dashboard/dashboard.scss',
             'ferba_asistencia/static/src/dashboard/dashboard.js',
             'ferba_asistencia/static/src/dashboard/dashboard.xml',
+            'ferba_asistencia/static/src/revision/revision.scss',
+            'ferba_asistencia/static/src/revision/revision.js',
+            'ferba_asistencia/static/src/revision/revision.xml',
         ],
     },
     'application': False,

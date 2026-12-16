@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+    <t t-name="ferba_asistencia.Revision">
+        <div class="o_ferba_rev">
+            <div class="fr-wrap">
+                <header class="fr-head">
+                    <div>
+                        <h1>Revisión de asistencia</h1>
+                        <p class="fr-sub" t-if="state.datos">
+                            Desde el <t t-esc="state.datos.desde_txt"/> · hoy <t t-esc="state.datos.hoy_txt"/>
+                        </p>
+                    </div>
+                    <nav class="fr-tabs">
+                        <button class="fr-tab" t-att-class="{'is-on': state.tab === 'revisar'}"
+                                t-on-click="() => this.irTab('revisar')">
+                            Por revisar
+                            <span class="fr-badge" t-if="total" t-esc="total"/>
+                        </button>
+                        <button class="fr-tab" t-att-class="{'is-on': state.tab === 'semana'}"
+                                t-on-click="() => this.irTab('semana')">
+                            Corte de la semana
+                        </button>
+                    </nav>
+                </header>
+
+                <div t-if="state.cargando" class="fr-cargando"><i class="fa fa-circle-o-notch fa-spin"/></div>
+                <t t-elif="state.tab === 'revisar'">
+                    <!-- ============================== POR REVISAR -->
+                    <t t-set="d" t-value="state.datos"/>
+
+                    <div t-if="!total" class="fr-vacio fr-entra">
+                        <i class="fa fa-check-circle"/>
+                        <h2>Todo al día</h2>
+                        <p>No hay marcas por arreglar desde el <t t-esc="d.desde_txt"/>.</p>
+                        <button class="fr-btn fr-btn-pri" t-on-click="() => this.irTab('semana')">Ver el corte de la semana</button>
+                    </div>
+
+                    <!-- Sin salida -->
+                    <section t-if="d.sin_salida.length" class="fr-sec fr-entra">
+                        <h2>Olvidaron checar la salida <span class="fr-n" t-esc="d.sin_salida.length"/></h2>
+                        <p class="fr-hint">Tienen una entrada de un día anterior que nunca se cerró.</p>
+                        <div class="fr-card">
+                            <div t-foreach="d.sin_salida" t-as="r" t-key="r.clave" class="fr-row">
+                                <div class="fr-who">
+                                    <b t-esc="r.empleado"/>
+                                    <span><t t-esc="r.dia_txt"/><t t-if="r.anio"> <t t-esc="r.anio"/></t></span>
+                                </div>
+                                <div class="fr-what">
+                                    <div>Checó a las <b t-esc="r.entrada"/> y no volvió a checar.</div>
+                                    <label class="fr-check">
+                                        <input type="checkbox" t-att-checked="r.fueSalida"
+                                               t-on-change="() => this.toggleFueSalida(r)"/>
+                                        Esa marca fue su salida (no checó al llegar)
+                                    </label>
+                                </div>
+                                <div class="fr-act">
+                                    <label class="fr-time"><span>Entró</span><input type="time" t-model="r.entrada_in"/></label>
+                                    <label class="fr-time"><span>Salió</span><input type="time" t-model="r.salida_in"/></label>
+                                    <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado[r.clave]"
+                                            t-on-click="() => this.guardarMarca(r)">Guardar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Al reves -->
+                    <section t-if="d.cadenas.length" class="fr-sec fr-entra">
+                        <h2>El checador quedó al revés <span class="fr-n" t-esc="d.cadenas.length"/></h2>
+                        <p class="fr-hint">No checó una salida y desde ahí sus marcas se invirtieron: entra en la tarde
+                            y sale a la mañana siguiente. «Acomodar» las vuelve a emparejar por día.</p>
+                        <div class="fr-card">
+                            <div t-foreach="d.cadenas" t-as="c" t-key="c.clave" class="fr-row fr-row-col">
+                                <div class="fr-rowtop">
+                                    <div class="fr-who">
+                                        <b t-esc="c.empleado"/>
+                                        <span>del <t t-esc="c.desde_txt"/> al <t t-esc="c.hasta_txt"/></span>
+                                    </div>
+                                    <div class="fr-what">
+                                        <div t-foreach="c.muestra" t-as="m" t-key="m_index" class="fr-mono" t-esc="m"/>
+                                        <div t-if="c.mas" class="fr-muted">y <t t-esc="c.mas"/> más</div>
+                                    </div>
+                                    <div class="fr-act">
+                                        <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado[c.clave]"
+                                                t-on-click="() => this.acomodar(c)">Acomodar</button>
+                                        <button class="fr-btn" t-att-disabled="state.ocupado[c.clave]"
+                                                title="Las marcas son correctas (por ejemplo, un turno de noche)"
+                                                t-on-click="() => this.estaBien(c.clave, c.att_ids, c.empleado)">Está bien</button>
+                                    </div>
+                                </div>
+                                <div t-if="state.abierto[c.clave] === 'acomodar' and c.propuesta" class="fr-panel">
+                                    <div class="fr-cols">
+                                        <div class="fr-antes">
+                                            <h3>Cómo está</h3>
+                                            <div t-foreach="c.propuesta.antes" t-as="a" t-key="a_index" class="fr-mono" t-esc="a"/>
+                                        </div>
+                                        <div class="fr-despues">
+                                            <h3>Cómo queda</h3>
+                                            <div t-foreach="c.propuesta.dias" t-as="dia" t-key="dia.fecha" class="fr-dia">
+                                                <span class="fr-dia-n" t-esc="dia.dia_txt"/>
+                                                <div class="fr-pares">
+                                                    <div t-foreach="dia.pares" t-as="par" t-key="par_index" class="fr-par">
+                                                        <input type="time" t-model="par.entrada" t-att-class="{'is-sug': par.falta_entrada}"/>
+                                                        <span class="fr-flecha">→</span>
+                                                        <t t-if="par.abierta"><span class="fr-muted">sigue trabajando</span></t>
+                                                        <t t-else=""><input type="time" t-model="par.salida" t-att-class="{'is-sug': par.falta_salida}"/></t>
+                                                        <button class="fr-x" title="Quitar" t-on-click="() => this.quitarPar(dia, par_index)">×</button>
+                                                        <span t-if="par.falta_salida" class="fr-note">no checó la salida: puse la de su horario</span>
+                                                        <span t-if="par.falta_entrada" class="fr-note">no checó la entrada: puse la de su horario</span>
+                                                    </div>
+                                                    <div t-if="!dia.pares.length" class="fr-muted">sin marcas</div>
+                                                    <div t-if="dia.ignoradas.length" class="fr-note">
+                                                        No se usan las marcas de en medio: <t t-esc="dia.ignoradas.join(', ')"/>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="fr-panel-pie">
+                                        <span class="fr-muted">Queda anotado en la ficha del empleado.</span>
+                                        <button class="fr-btn" t-on-click="() => this.abrir(c.clave, 'acomodar')">Cancelar</button>
+                                        <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado[c.clave]"
+                                                t-on-click="() => this.aplicarCadena(c)">Aplicar</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Mas de 14 h -->
+                    <section t-if="d.largas.length" class="fr-sec fr-entra">
+                        <h2>Más de 14 horas en un día <span class="fr-n" t-esc="d.largas.length"/></h2>
+                        <p class="fr-hint">Puede ser real (se quedó hasta tarde) o una salida mal checada.</p>
+                        <div class="fr-card">
+                            <div t-foreach="d.largas" t-as="r" t-key="r.clave" class="fr-row">
+                                <div class="fr-who"><b t-esc="r.empleado"/><span t-esc="r.dia_txt"/></div>
+                                <div class="fr-what"><t t-esc="r.entrada"/> → <t t-esc="r.salida"/> · <b><t t-esc="r.horas"/> h</b></div>
+                                <div class="fr-act">
+                                    <label class="fr-time"><span>Entró</span><input type="time" t-model="r.entrada_in"/></label>
+                                    <label class="fr-time"><span>Salió</span><input type="time" t-model="r.salida_in"/></label>
+                                    <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado[r.clave]"
+                                            t-on-click="() => this.guardarMarca(r)">Guardar</button>
+                                    <button class="fr-btn" t-att-disabled="state.ocupado[r.clave]"
+                                            t-on-click="() => this.estaBien(r.clave, [r.id], r.empleado)">Está bien</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- No checo -->
+                    <section t-if="d.no_checo.length" class="fr-sec fr-entra">
+                        <h2>No checaron <span class="fr-n" t-esc="d.no_checo.length"/></h2>
+                        <p class="fr-hint">Día laborable sin ninguna marca. ¿Trabajó, faltó o tenía permiso?</p>
+                        <div class="fr-card">
+                            <div t-foreach="d.no_checo" t-as="r" t-key="r.clave" class="fr-row fr-row-col">
+                                <div class="fr-rowtop">
+                                    <div class="fr-who"><b t-esc="r.empleado"/><span t-esc="r.dia_txt"/></div>
+                                    <div class="fr-what"/>
+                                    <div class="fr-act">
+                                        <button class="fr-btn" t-att-class="{'is-on': state.abierto[r.clave] === 'trabajo'}"
+                                                t-on-click="() => this.abrir(r.clave, 'trabajo')">Sí trabajó</button>
+                                        <button class="fr-btn fr-btn-rojo" t-att-disabled="state.ocupado[r.clave]"
+                                                t-on-click="() => this.falta(r)">Falta</button>
+                                        <button class="fr-btn" t-att-class="{'is-on': state.abierto[r.clave] === 'just'}"
+                                                t-on-click="() => this.abrir(r.clave, 'just')">Justificada</button>
+                                    </div>
+                                </div>
+                                <div t-if="state.abierto[r.clave] === 'trabajo'" class="fr-panel fr-panel-linea">
+                                    <label class="fr-time"><span>Entró</span><input type="time" t-model="r.entrada_in"/></label>
+                                    <label class="fr-time"><span>Salió</span><input type="time" t-model="r.salida_in"/></label>
+                                    <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado[r.clave]"
+                                            t-on-click="() => this.registrarDia(r)">Guardar horas</button>
+                                </div>
+                                <div t-if="state.abierto[r.clave] === 'just'" class="fr-panel fr-panel-linea">
+                                    <input type="text" class="fr-texto" t-model="r.nota"
+                                           placeholder="Motivo: permiso, vacaciones, trabajo fuera…"/>
+                                    <button class="fr-btn fr-btn-pri" t-att-disabled="state.ocupado[r.clave]"
+                                            t-on-click="() => this.justificar(r)">Guardar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Quien checa -->
+                    <section t-if="d.quien.length" class="fr-sec fr-entra">
+                        <h2>¿Estas personas deben checar? <span class="fr-n" t-esc="d.quien.length"/></h2>
+                        <p class="fr-hint">No han checado en 30 días. Contesta una sola vez: si no checan, dejan de salir como faltas.</p>
+                        <div class="fr-card">
+                            <div t-foreach="d.quien" t-as="q" t-key="q.clave" class="fr-row">
+                                <div class="fr-who">
+                                    <b t-esc="q.empleado"/>
+                                    <span><t t-esc="q.puesto"/><t t-if="q.puesto and q.depto"> · </t><t t-esc="q.depto"/></span>
+                                </div>
+                                <div class="fr-what"/>
+                                <div class="fr-act">
+                                    <button class="fr-btn" t-att-disabled="state.ocupado[q.clave]"
+                                            t-on-click="() => this.quienCheca(q, false)">No checa</button>
+                                    <button class="fr-btn" t-att-disabled="state.ocupado[q.clave]"
+                                            t-on-click="() => this.quienCheca(q, true)">Sí debe checar</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                </t>
+                <t t-else="">
+                    <!-- ============================== CORTE DE LA SEMANA -->
+                    <t t-set="s" t-value="state.semana"/>
+                    <section t-if="s" class="fr-sec fr-entra">
+                        <div class="fr-semana">
+                            <div class="fr-semana-nav">
+                                <button class="fr-nav" title="Semana anterior" t-on-click="() => this.irSemana(s.anterior)">‹</button>
+                                <h2 t-esc="s.titulo"/>
+                                <button class="fr-nav" title="Semana siguiente" t-att-disabled="!s.hay_siguiente"
+                                        t-on-click="() => this.irSemana(s.siguiente)">›</button>
+                                <span t-if="s.aprobada" class="fr-chip fr-chip-verde">Aprobada<t t-if="s.aprobada_por"> · <t t-esc="s.aprobada_por"/></t></span>
+                                <span t-elif="s.consulta" class="fr-chip fr-chip-gris">Solo consulta</span>
+                                <span t-elif="s.pendientes" class="fr-chip fr-chip-ambar"><t t-esc="s.pendientes"/> por revisar</span>
+                            </div>
+                            <div class="fr-semana-act" t-if="!s.consulta">
+                                <t t-if="s.aprobada">
+                                    <button class="fr-btn fr-btn-link" t-on-click="() => this.reabrir()">Reabrir</button>
+                                    <button class="fr-btn fr-btn-pri" t-on-click="() => this.imprimir()"><i class="fa fa-print"/> Imprimir</button>
+                                </t>
+                                <button t-else="" class="fr-btn fr-btn-pri"
+                                        t-att-disabled="bloqueoAprobar or state.ocupado.semana"
+                                        t-on-click="() => this.aprobar()">Aprobar semana</button>
+                            </div>
+                        </div>
+                        <p t-if="s.consulta" class="fr-hint">Es anterior a donde empieza la revisión (se cerró con el Excel): aquí solo se consulta.</p>
+                        <p t-elif="bloqueoAprobar" class="fr-hint" t-esc="bloqueoAprobar"/>
+
+                        <div class="fr-card fr-tabla-wrap" t-att-class="{'is-cargando': state.cargandoSemana}">
+                            <table t-if="s.filas.length" class="fr-tabla">
+                                <thead>
+                                    <tr>
+                                        <th class="fr-th-emp">Empleado</th>
+                                        <th t-foreach="s.dias" t-as="dd" t-key="dd_index" t-esc="dd"/>
+                                        <th class="fr-th-tot">Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr t-foreach="s.filas" t-as="f" t-key="f.emp_id">
+                                        <td class="fr-td-emp" t-esc="f.empleado"/>
+                                        <td t-foreach="f.celdas" t-as="c" t-key="c_index"
+                                            t-att-class="'fr-c fr-c-' + c.cls" t-att-title="c.title or ''"
+                                            t-on-click="() => this.clicCelda(f, c)" t-esc="c.txt"/>
+                                        <td class="fr-tot" t-esc="f.total"/>
+                                    </tr>
+                                </tbody>
+                            </table>
+                            <div t-else="" class="fr-muted fr-pad">Todavía no hay nadie que cheque en esta semana.</div>
+                        </div>
+                        <div class="fr-leyenda">
+                            <span><i class="fr-c fr-c-falta">F</i> falta</span>
+                            <span><i class="fr-c fr-c-just">J</i> justificada</span>
+                            <span><i class="fr-c fr-c-just">P</i> permiso</span>
+                            <span><i class="fr-c fr-c-pend">!</i> por revisar</span>
+                            <span t-if="s.consulta"><i class="fr-c fr-c-aus">–</i> no checó</span>
+                            <span><i class="fr-c fr-c-corta">6:10</i> jornada corta</span>
+                            <span><i class="fr-c fr-c-off">·</i> descanso</span>
+                        </div>
+                    </section>
+                </t>
+            </div>
+        </div>
+    </t>
+
+</templates>

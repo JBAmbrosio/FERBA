@@ -1,0 +1,757 @@
+# -*- coding: utf-8 -*-
+"""Revision de asistencia: la pantalla de inicio de RH.
+
+Junta lo que RH tiene que arreglar antes del corte de la contadora, y nada mas:
+
+- Sin salida: una entrada de un dia anterior que nunca se cerro.
+- Al reves: el checador es un INTERRUPTOR. Si alguien olvida checar la salida, su
+  siguiente marca cierra la entrada vieja y desde ahi todo queda invertido
+  (entra en la tarde, sale a la manana siguiente) hasta que marca dos veces.
+  Esas marcas se agrupan en una "cadena" y se acomodan de una vez: se toman las
+  marcas reales y se emparejan por dia.
+- Mas de 14 h en el mismo dia.
+- No checo: dia laborable sin ninguna marca de alguien que SI checa.
+- ¿Debe checar?: quien no ha checado en 30 dias sale UNA vez, no una falta por dia.
+
+Y el corte de la semana: horas por persona y dia, aprobar (cierra el periodo con
+candado) e imprimir. Todo cambio deja constancia en la ficha del empleado.
+"""
+
+import logging
+from datetime import datetime, time, timedelta
+
+import pytz
+from markupsafe import Markup
+
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, UserError
+
+from .hr_attendance import tz_operacion
+
+_logger = logging.getLogger(__name__)
+
+GRUPO = 'ferba_asistencia.group_ferba_asistencia'
+# Dos marcas a menos de esto son la misma (doble toque o la marca con la que se
+# "resincroniza" el interruptor). Corto a proposito: una comida dura mas.
+MIN_DOBLE = 5
+UMBRAL_LARGA = 14.0
+DIAS_SIN_CHECAR = 30
+DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
+MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+MESES_LARGO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
+               'septiembre', 'octubre', 'noviembre', 'diciembre']
+
+
+def _hhmm(dt_local):
+    return dt_local.strftime('%H:%M')
+
+
+def _hhmm_float(h):
+    minutos = int(round((h or 0.0) * 60))
+    return '%02d:%02d' % (minutos // 60, minutos % 60)
+
+
+def _dia_txt(d):
+    return '%s %d %s' % (DIAS[d.weekday()], d.day, MESES[d.month - 1])
+
+
+def _horas_txt(h):
+    minutos = int(round((h or 0.0) * 60))
+    return '%d:%02d' % (minutos // 60, minutos % 60)
+
+
+class FerbaAsistenciaRevision(models.AbstractModel):
+    _name = 'ferba.asistencia.revision'
+    _description = 'Revision de asistencia (pantalla de RH)'
+
+    # ------------------------------------------------------------------
+    # Utilidades
+    # ------------------------------------------------------------------
+    def _exigir_grupo(self):
+        if not self.env.user.has_group(GRUPO):
+            raise AccessError('Necesitas el permiso "FERBA / Control de Asistencia".')
+
+    @api.model
+    def _tz(self, emp=None):
+        # Una sola zona para todos: la de cada ficha no es confiable (ver tz_operacion).
+        return tz_operacion(self.env)
+
+    @api.model
+    def _hoy(self, tz=None):
+        return datetime.now(tz or self._tz()).date()
+
+    @staticmethod
+    def _loc(dt, tz):
+        return pytz.UTC.localize(dt).astimezone(tz)
+
+    @staticmethod
+    def _a_utc(fecha, hhmm, tz):
+        try:
+            h, m = [int(x) for x in str(hhmm).split(':')[:2]]
+            local = datetime.combine(fecha, time(h, m))
+        except (TypeError, ValueError):
+            raise UserError('La hora "%s" no es valida.' % hhmm)
+        return tz.localize(local).astimezone(pytz.UTC).replace(tzinfo=None)
+
+    @api.model
+    def _horario(self, emp, fecha):
+        """(entrada, salida) del horario del empleado ese dia, como 'HH:MM'."""
+        cal = emp.resource_calendar_id
+        lineas = cal.attendance_ids.filtered(
+            lambda l: not getattr(l, 'display_type', False)
+            and int(l.dayofweek) == fecha.weekday()) if cal else []
+        if not lineas:
+            return '08:00', '17:30'
+        return (_hhmm_float(min(lineas.mapped('hour_from'))),
+                _hhmm_float(max(lineas.mapped('hour_to'))))
+
+    @api.model
+    def _txt_marca(self, att, tz):
+        ent = self._loc(att.check_in, tz)
+        if not att.check_out:
+            return '%s %s → sin salida' % (_dia_txt(ent.date()), _hhmm(ent))
+        sal = self._loc(att.check_out, tz)
+        if sal.date() == ent.date():
+            return '%s %s → %s (%s h)' % (_dia_txt(ent.date()), _hhmm(ent), _hhmm(sal),
+                                          _horas_txt(att.worked_hours))
+        return '%s %s → %s %s (%s h)' % (_dia_txt(ent.date()), _hhmm(ent), _dia_txt(sal.date()),
+                                         _hhmm(sal), _horas_txt(att.worked_hours))
+
+    @api.model
+    def _bitacora(self, emp, titulo, antes=None, despues=None):
+        """Deja constancia en la ficha del empleado. Nunca tumba la correccion."""
+        cuerpo = Markup('<b>%s</b>') % titulo
+        if antes:
+            cuerpo += Markup('<br/>Antes: %s') % '; '.join(antes)
+        if despues:
+            cuerpo += Markup('<br/>Queda: %s') % '; '.join(despues)
+        try:
+            with self.env.cr.savepoint():
+                emp.message_post(body=cuerpo)
+        except Exception:  # pragma: no cover - la bitacora no debe frenar a RH
+            _logger.warning('No se pudo dejar la bitacora en %s', emp.display_name, exc_info=True)
+
+    @api.model
+    def _checadores(self):
+        """(los que checan, los dudosos). Checa quien controla asistencia y, o
+        marco en los ultimos 30 dias, o RH confirmo que debe checar."""
+        emps = self.env['hr.employee'].search([('ferba_controla_asistencia', '=', True)])
+        desde = fields.Datetime.now() - timedelta(days=DIAS_SIN_CHECAR)
+        grupos = self.env['hr.attendance']._read_group(
+            [('employee_id', 'in', emps.ids), ('check_in', '>=', desde)],
+            groupby=['employee_id'], aggregates=['__count'])
+        con_marca = {emp.id for emp, _n in grupos}
+        checan = emps.filtered(lambda e: e.id in con_marca or e.ferba_checa_confirmado)
+        return checan, emps - checan
+
+    @api.model
+    def _desde(self, hoy):
+        """Desde cuando se revisa: el dia siguiente a la ultima semana aprobada;
+        si no hay ninguna, el lunes pasado (lo de antes ya se cerro con el Excel).
+        Una semana que se REABRE vuelve a entrar. Nunca mas de 45 dias atras."""
+        tope = hoy - timedelta(days=45)
+        tope -= timedelta(days=tope.weekday())
+        Periodo = self.env['ferba.periodo']
+        cerrado = Periodo.search([('estado', '=', 'cerrado')], order='fecha_fin desc', limit=1)
+        desde = cerrado.fecha_fin + timedelta(days=1) if cerrado \
+            else hoy - timedelta(days=hoy.weekday() + 7)
+        reabiertas = Periodo.search([('estado', '=', 'abierto'), ('fecha_inicio', '<', desde),
+                                     ('fecha_inicio', '>=', tope)]).filtered(
+            lambda p: p.fecha_inicio.weekday() == 0
+            and p.fecha_fin == p.fecha_inicio + timedelta(days=6))
+        if reabiertas:
+            desde = min(reabiertas.mapped('fecha_inicio'))
+        return max(desde, tope)
+
+    # ------------------------------------------------------------------
+    # Los casos
+    # ------------------------------------------------------------------
+    @api.model
+    def _cruza(self, att, tz):
+        return bool(att.check_out) and \
+            self._loc(att.check_in, tz).date() != self._loc(att.check_out, tz).date()
+
+    @api.model
+    def _cadenas(self, desde, hasta):
+        """Marcas que pasan de un dia a otro, agrupadas en cadenas: marcas
+        seguidas del mismo empleado sin una marca normal en medio."""
+        Att = self.env['hr.attendance']
+        tz0 = self._tz()
+        ini = self._a_utc(desde, '00:00', tz0) - timedelta(days=2)
+        fin = self._a_utc(hasta + timedelta(days=1), '00:00', tz0) + timedelta(days=1)
+        cands = Att.search([('check_out', '!=', False), ('validada', '=', False),
+                            ('check_in', '>=', ini), ('check_in', '<', fin)],
+                           order='employee_id, check_in')
+        por_emp = {}
+        for a in cands:
+            tz = self._tz(a.employee_id)
+            if self._cruza(a, tz):
+                fecha_in = self._loc(a.check_in, tz).date()
+                fecha_out = self._loc(a.check_out, tz).date()
+                if fecha_out >= desde and fecha_in <= hasta:
+                    por_emp[a.employee_id] = por_emp.get(a.employee_id, Att) | a
+        cadenas = []
+        for emp, cruzadas in por_emp.items():
+            linea = Att.search([
+                ('employee_id', '=', emp.id),
+                ('check_in', '>=', min(cruzadas.mapped('check_in')) - timedelta(days=1)),
+                ('check_in', '<=', max(cruzadas.mapped('check_in')) + timedelta(days=1)),
+            ], order='check_in')
+            actual = Att
+            for a in linea:
+                if a in cruzadas:
+                    actual |= a
+                elif actual:
+                    cadenas.append((emp, actual))
+                    actual = Att
+            if actual:
+                cadenas.append((emp, actual))
+        return cadenas
+
+    @api.model
+    def _casos(self, desde, hasta, todas_abiertas=False):
+        """Los casos por revisar entre `desde` y `hasta` (fechas locales)."""
+        Att = self.env['hr.attendance']
+        Dia = self.env['ferba.asistencia.dia']
+        hoy = self._hoy()
+        casos = {'sin_salida': [], 'cadenas': [], 'largas': [], 'no_checo': [], 'quien': []}
+
+        # 1) Sin salida: entrada de un dia anterior que nunca se cerro.
+        for a in Att.search([('check_out', '=', False)], order='check_in'):
+            tz = self._tz(a.employee_id)
+            ent = self._loc(a.check_in, tz)
+            if ent.date() >= self._hoy(tz):
+                continue  # esta trabajando ahora: no es un error
+            if not todas_abiertas and not (desde <= ent.date() <= hasta):
+                continue
+            h_ini, h_fin = self._horario(a.employee_id, ent.date())
+            casos['sin_salida'].append({
+                'id': a.id, 'clave': 's%d' % a.id,
+                'empleado': a.employee_id.name, 'emp_id': a.employee_id.id,
+                'fecha': str(ent.date()), 'dia_txt': _dia_txt(ent.date()),
+                'anio': ent.year if ent.year != hoy.year else False,
+                'entrada': _hhmm(ent), 'entrada_sug': h_ini, 'salida_sug': h_fin,
+                # Una "entrada" de la tarde casi siempre fue su salida (no checo al llegar).
+                'tarde': ent.hour >= 12,
+            })
+
+        # 2) Al reves: cadenas de marcas que pasan de un dia a otro.
+        for emp, cad in self._cadenas(desde, hasta):
+            tz = self._tz(emp)
+            primera = self._loc(cad[0].check_in, tz).date()
+            ultima = self._loc(cad[-1].check_out, tz).date()
+            casos['cadenas'].append({
+                'clave': 'c%d' % cad[0].id, 'att_ids': cad.ids,
+                'empleado': emp.name, 'emp_id': emp.id,
+                'desde_txt': _dia_txt(primera), 'hasta_txt': _dia_txt(ultima),
+                'n': len(cad),
+                'muestra': [self._txt_marca(a, tz) for a in cad[:3]],
+                'mas': max(0, len(cad) - 3),
+            })
+
+        # 3) Mas de 14 h en el mismo dia.
+        tz0 = self._tz()
+        largas = Att.search([
+            ('check_out', '!=', False), ('validada', '=', False),
+            ('worked_hours', '>=', UMBRAL_LARGA),
+            ('check_in', '>=', self._a_utc(desde, '00:00', tz0) - timedelta(days=1)),
+            ('check_in', '<', self._a_utc(hasta + timedelta(days=1), '00:00', tz0) + timedelta(days=1)),
+        ], order='check_in')
+        for a in largas:
+            tz = self._tz(a.employee_id)
+            ent, sal = self._loc(a.check_in, tz), self._loc(a.check_out, tz)
+            if ent.date() != sal.date() or not (desde <= ent.date() <= hasta):
+                continue
+            casos['largas'].append({
+                'id': a.id, 'clave': 'l%d' % a.id,
+                'empleado': a.employee_id.name, 'emp_id': a.employee_id.id,
+                'fecha': str(ent.date()), 'dia_txt': _dia_txt(ent.date()),
+                'entrada': _hhmm(ent), 'salida': _hhmm(sal), 'horas': _horas_txt(a.worked_hours),
+            })
+
+        # 4) No checo: dia laborable sin marca de alguien que si checa.
+        # Un dia dentro de una cadena al reves NO se pregunta aqui: su marca esta en
+        # la cadena (ej. la entrada de las 06:43 quedo como "salida" del dia anterior)
+        # y al acomodarla el dia recibe sus horas. Preguntarlo antes invitaria a poner
+        # una falta que no lo es; si tras acomodar sigue sin marca, aparece entonces.
+        en_cadena = set()
+        for c in casos['cadenas']:
+            en_cadena |= self._dias_cadena(c)
+        checan, dudosos = self._checadores()
+        ayer = min(hasta, hoy - timedelta(days=1))
+        if checan and desde <= ayer:
+            Dia.generar_periodo(desde, ayer, checan.ids)
+            for d in Dia.search([('employee_id', 'in', checan.ids),
+                                 ('fecha', '>=', desde), ('fecha', '<=', ayer),
+                                 ('estado', '=', 'ausente'), ('revision', '=', False)],
+                                order='fecha desc, employee_id'):
+                if (d.employee_id.id, str(d.fecha)) in en_cadena:
+                    continue
+                h_ini, h_fin = self._horario(d.employee_id, d.fecha)
+                casos['no_checo'].append({
+                    'id': d.id, 'clave': 'n%d' % d.id,
+                    'empleado': d.employee_id.name, 'emp_id': d.employee_id.id,
+                    'fecha': str(d.fecha), 'dia_txt': _dia_txt(d.fecha),
+                    'entrada_sug': h_ini, 'salida_sug': h_fin,
+                })
+
+        # 5) ¿Debe checar? Una sola vez por persona.
+        for e in dudosos.sorted('name'):
+            casos['quien'].append({
+                'id': e.id, 'clave': 'q%d' % e.id, 'empleado': e.name,
+                'puesto': e.job_title or e.job_id.name or '',
+                'depto': e.department_id.name or '',
+            })
+        return casos
+
+    @api.model
+    def _dias_cadena(self, c):
+        """(empleado, fecha) de una cadena: del dia de su primera entrada al de su
+        ultima salida, con los dias de en medio."""
+        tz = self._tz()
+        cad = self.env['hr.attendance'].browse(c['att_ids'])
+        d = min(self._loc(a.check_in, tz).date() for a in cad)
+        fin = max(self._loc(a.check_out or a.check_in, tz).date() for a in cad)
+        dias = set()
+        while d <= fin:
+            dias.add((c['emp_id'], str(d)))
+            d += timedelta(days=1)
+        return dias
+
+    @api.model
+    def _dias_con_caso(self, casos):
+        """(empleado, fecha) que tienen algo pendiente, para pintar el corte."""
+        marcas = set()
+        for c in casos['sin_salida'] + casos['largas'] + casos['no_checo']:
+            marcas.add((c['emp_id'], c['fecha']))
+        for c in casos['cadenas']:
+            marcas |= self._dias_cadena(c)
+        return marcas
+
+    # ------------------------------------------------------------------
+    # Lo que pide la pantalla
+    # ------------------------------------------------------------------
+    @api.model
+    def revision_datos(self):
+        self._exigir_grupo()
+        hoy = self._hoy()
+        desde = self._desde(hoy)
+        casos = self._casos(desde, hoy - timedelta(days=1), todas_abiertas=True)
+        total = sum(len(v) for v in casos.values())
+        return dict(casos, total=total, desde_txt=_dia_txt(desde),
+                    hoy_txt=_dia_txt(hoy))
+
+    @api.model
+    def _semana_por_defecto(self, hoy):
+        lunes_actual = hoy - timedelta(days=hoy.weekday())
+        lunes_pasado = lunes_actual - timedelta(days=7)
+        aprobada = self.env['ferba.periodo'].search_count([
+            ('estado', '=', 'cerrado'), ('fecha_inicio', '=', lunes_pasado),
+            ('fecha_fin', '=', lunes_pasado + timedelta(days=6))])
+        return lunes_actual if aprobada else lunes_pasado
+
+    @api.model
+    def revision_semana(self, lunes=False):
+        """El corte de una semana (lunes a domingo): horas por persona y dia."""
+        self._exigir_grupo()
+        Dia = self.env['ferba.asistencia.dia']
+        hoy = self._hoy()
+        if lunes:
+            lunes = fields.Date.to_date(lunes)
+            lunes -= timedelta(days=lunes.weekday())
+        else:
+            lunes = self._semana_por_defecto(hoy)
+        domingo = lunes + timedelta(days=6)
+        checan, dudosos = self._checadores()
+        periodo = self.env['ferba.periodo'].search([
+            ('fecha_inicio', '=', lunes), ('fecha_fin', '=', domingo)], limit=1)
+        aprobada = bool(periodo and periodo.estado == 'cerrado')
+        # Antes de donde empieza la revision (lo que ya se cerro con el Excel):
+        # solo consulta, sin casos pendientes ni boton de aprobar.
+        consulta = not aprobada and domingo < self._desde(hoy)
+        hasta = min(domingo, hoy)
+        if lunes <= hasta and checan:
+            Dia.generar_periodo(lunes, hasta, checan.ids)
+        if consulta:
+            casos = {'sin_salida': [], 'cadenas': [], 'largas': [], 'no_checo': [], 'quien': []}
+        else:
+            casos = self._casos(lunes, domingo)
+        pendientes = sum(len(casos[k]) for k in ('sin_salida', 'cadenas', 'largas', 'no_checo'))
+        con_caso = self._dias_con_caso(casos)
+        filas_dia = Dia.search([('employee_id', 'in', checan.ids),
+                                ('fecha', '>=', lunes), ('fecha', '<=', domingo)])
+        por_clave = {(r.employee_id.id, r.fecha): r for r in filas_dia}
+        hay_domingo = any(r.fecha == domingo and r.horas_trabajadas for r in filas_dia)
+        n_dias = 7 if hay_domingo else 6
+
+        filas = []
+        for emp in checan.sorted('name'):
+            celdas, total, faltas = [], 0.0, 0
+            for i in range(n_dias):
+                d = lunes + timedelta(days=i)
+                r = por_clave.get((emp.id, d))
+                if d > hoy or not r:
+                    celdas.append({'txt': '', 'cls': 'fut'})
+                    continue
+                horas = r.horas_trabajadas or 0.0
+                if d == hoy and (r.abierta or not horas):
+                    # Hoy todavia no termina: ni falta ni horas finales.
+                    celdas.append({'txt': 'hoy' if r.abierta else '', 'cls': 'off'})
+                    continue
+                if (emp.id, str(d)) in con_caso:
+                    celdas.append({'txt': '!', 'cls': 'pend'})
+                elif r.estado == 'ausente' and r.revision == 'falta':
+                    celdas.append({'txt': 'F', 'cls': 'falta', 'dia_id': r.id,
+                                   'title': 'Falta (clic para quitarla)'})
+                    faltas += 1
+                elif r.estado == 'ausente' and r.revision == 'justificada':
+                    celdas.append({'txt': 'J', 'cls': 'just', 'dia_id': r.id,
+                                   'title': '%s (clic para quitarla)' % (r.revision_nota or 'Justificada')})
+                elif r.estado == 'permiso':
+                    celdas.append({'txt': 'P', 'cls': 'just'})
+                elif r.estado in ('descanso', 'festivo') and not horas:
+                    celdas.append({'txt': '·', 'cls': 'off'})
+                elif r.estado == 'ausente':
+                    # Solo en modo consulta: un dia sin marca que nadie reviso.
+                    celdas.append({'txt': '–', 'cls': 'aus', 'title': 'No checó'})
+                else:
+                    celdas.append({'txt': _horas_txt(horas),
+                                   'cls': 'corta' if r.estado == 'corta' else 'ok'})
+                    total += horas
+            filas.append({'emp_id': emp.id, 'empleado': emp.name, 'celdas': celdas,
+                          'total': _horas_txt(total), 'faltas': faltas})
+
+        if lunes.month == domingo.month:
+            titulo = 'Semana del %d al %d de %s' % (lunes.day, domingo.day, MESES_LARGO[domingo.month - 1])
+        else:
+            titulo = 'Semana del %d de %s al %d de %s' % (
+                lunes.day, MESES_LARGO[lunes.month - 1], domingo.day, MESES_LARGO[domingo.month - 1])
+        return {
+            'lunes': str(lunes),
+            'anterior': str(lunes - timedelta(days=7)),
+            'siguiente': str(lunes + timedelta(days=7)),
+            'hay_siguiente': lunes + timedelta(days=7) <= hoy,
+            'titulo': titulo,
+            'dias': [_dia_txt(lunes + timedelta(days=i)).rsplit(' ', 1)[0] for i in range(n_dias)],
+            'filas': filas,
+            'pendientes': pendientes,
+            'dudosos': len(dudosos),
+            'terminada': domingo < hoy,
+            'consulta': consulta,
+            'aprobada': aprobada,
+            'aprobada_por': periodo.cerrado_por.name if aprobada else False,
+        }
+
+    # ------------------------------------------------------------------
+    # Correcciones (cada una deja constancia en la ficha del empleado)
+    # ------------------------------------------------------------------
+    @api.model
+    def revision_cerrar_marca(self, att_id, entrada, salida):
+        """Pone entrada/salida a una marca (sin salida o de mas de 14 h)."""
+        self._exigir_grupo()
+        att = self.env['hr.attendance'].browse(int(att_id)).exists()
+        if not att:
+            raise UserError('Esa marca ya no existe. Actualiza la pantalla.')
+        emp = att.employee_id
+        tz = self._tz(emp)
+        orig_in = self._loc(att.check_in, tz)
+        fecha = orig_in.date()
+        ent = self._a_utc(fecha, entrada, tz)
+        sal = self._a_utc(fecha, salida, tz)
+        vals = {'check_out': sal, 'out_mode': 'manual'}
+        if salida == _hhmm(orig_in):
+            # "Esa marca fue su salida": la marca real pasa a ser la salida, exacta.
+            vals = {'check_out': att.check_in, 'out_mode': att.in_mode or 'manual'}
+            sal = att.check_in
+        elif att.check_out and salida == _hhmm(self._loc(att.check_out, tz)):
+            vals = {}
+            sal = att.check_out
+        if entrada != _hhmm(orig_in):
+            vals.update({'check_in': ent, 'in_mode': 'manual'})
+        else:
+            ent = att.check_in
+        if sal <= ent:
+            raise UserError('La salida tiene que ser despues de la entrada.')
+        if sal > fields.Datetime.now():
+            raise UserError('La salida no puede ser una hora que todavia no pasa.')
+        antes = [self._txt_marca(att, tz)]
+        if not vals:
+            return True
+        att.write(vals)
+        self._bitacora(emp, 'Asistencia corregida por %s (%s)' % (self.env.user.name, _dia_txt(fecha)),
+                       antes, [self._txt_marca(att, tz)])
+        self.env['ferba.asistencia.dia'].generar_periodo(fecha, fecha, [emp.id])
+        return True
+
+    @api.model
+    def revision_esta_bien(self, att_ids):
+        """RH confirma que estas marcas estan bien (no son error)."""
+        self._exigir_grupo()
+        atts = self.env['hr.attendance'].browse([int(i) for i in att_ids]).exists()
+        if not atts:
+            return True
+        atts.write({'validada': True, 'validada_por': self.env.user.id,
+                    'validada_el': fields.Datetime.now()})
+        for emp in atts.employee_id:
+            tz = self._tz(emp)
+            self._bitacora(emp, 'Asistencia confirmada como correcta por %s' % self.env.user.name,
+                           [self._txt_marca(a, tz) for a in atts.filtered(lambda x: x.employee_id == emp)])
+        return True
+
+    @api.model
+    def _juego_cadena(self, att_ids):
+        """La cadena y las marcas del mismo empleado en esos dias (se reacomodan juntas)."""
+        Att = self.env['hr.attendance']
+        cad = Att.browse([int(i) for i in att_ids]).exists()
+        if not cad:
+            raise UserError('Esas marcas ya no existen. Actualiza la pantalla.')
+        if len(cad.employee_id) != 1:
+            raise UserError('Una cadena es de un solo empleado.')
+        emp = cad.employee_id
+        tz = self._tz(emp)
+        puntos = [a.check_in for a in cad] + [a.check_out for a in cad if a.check_out]
+        d0 = self._loc(min(puntos), tz).date()
+        d1 = self._loc(max(puntos), tz).date()
+        ini = self._a_utc(d0, '00:00', tz)
+        fin = self._a_utc(d1 + timedelta(days=1), '00:00', tz)
+        vecinos = Att.search([
+            ('employee_id', '=', emp.id), ('id', 'not in', cad.ids),
+            '|', '&', ('check_in', '>=', ini), ('check_in', '<', fin),
+            '&', ('check_out', '>=', ini), ('check_out', '<', fin)])
+        return emp, tz, (cad | vecinos).sorted('check_in')
+
+    @api.model
+    def _propuesta(self, emp, tz, juego):
+        """Empareja las marcas reales por dia: la primera es la entrada y la
+        ultima la salida (o en pares, si son 4). Lo que falte lo pone RH."""
+        marcas = []
+        for a in juego:
+            marcas.append((a.check_in, a.in_mode or 'manual'))
+            if a.check_out:
+                marcas.append((a.check_out, a.out_mode or 'manual'))
+        marcas.sort(key=lambda m: m[0])
+        limpias = []
+        for m in marcas:
+            if limpias and m[0] - limpias[-1][0] <= timedelta(minutes=MIN_DOBLE):
+                continue
+            limpias.append(m)
+        por_dia = {}
+        for dt, _modo in limpias:
+            por_dia.setdefault(self._loc(dt, tz).date(), []).append(self._loc(dt, tz))
+        hoy = self._hoy(tz)
+        dias = []
+        for d in sorted(por_dia):
+            ms = por_dia[d]
+            h_ini, h_fin = self._horario(emp, d)
+            pares, ignoradas = [], []
+            if len(ms) == 1:
+                hh = _hhmm(ms[0])
+                mitad = _hhmm_float((int(h_ini[:2]) + int(h_ini[3:]) / 60.0
+                                     + int(h_fin[:2]) + int(h_fin[3:]) / 60.0) / 2)
+                if d == hoy:
+                    pares.append({'entrada': hh, 'salida': '', 'abierta': True})
+                elif hh < mitad:
+                    pares.append({'entrada': hh, 'salida': h_fin, 'falta_salida': True})
+                else:
+                    pares.append({'entrada': h_ini, 'salida': hh, 'falta_entrada': True})
+            elif len(ms) % 2 == 0:
+                for i in range(0, len(ms), 2):
+                    pares.append({'entrada': _hhmm(ms[i]), 'salida': _hhmm(ms[i + 1])})
+            else:
+                pares.append({'entrada': _hhmm(ms[0]), 'salida': _hhmm(ms[-1])})
+                ignoradas = [_hhmm(m) for m in ms[1:-1]]
+            dias.append({'fecha': str(d), 'dia_txt': _dia_txt(d), 'pares': pares,
+                         'ignoradas': ignoradas, 'hoy': d == hoy})
+        originales = {}
+        for dt, modo in limpias:
+            loc = self._loc(dt, tz)
+            originales[(str(loc.date()), _hhmm(loc))] = (dt, modo)
+        return dias, originales
+
+    @api.model
+    def revision_propuesta_cadena(self, att_ids):
+        self._exigir_grupo()
+        emp, tz, juego = self._juego_cadena(att_ids)
+        dias, _orig = self._propuesta(emp, tz, juego)
+        return {'empleado': emp.name, 'att_ids': [int(i) for i in att_ids], 'juego_ids': juego.ids,
+                'antes': [self._txt_marca(a, tz) for a in juego], 'dias': dias}
+
+    @api.model
+    def revision_aplicar_cadena(self, att_ids, juego_ids, dias):
+        """Sustituye las marcas de la cadena por las de la propuesta (con las
+        horas que RH haya ajustado). Las horas que no se tocaron conservan su
+        segundo exacto y su origen (checador, computadora)."""
+        self._exigir_grupo()
+        Att = self.env['hr.attendance']
+        emp, tz, juego = self._juego_cadena(att_ids)
+        if set(juego.ids) != {int(i) for i in juego_ids}:
+            raise UserError('Las marcas de %s cambiaron mientras revisabas. Vuelve a abrir '
+                            '"Acomodar".' % emp.name)
+        _dias, originales = self._propuesta(emp, tz, juego)
+        hoy = self._hoy(tz)
+        ahora = fields.Datetime.now()
+        nuevos = []
+        for d in dias or []:
+            fecha = fields.Date.to_date(d.get('fecha'))
+            for p in d.get('pares') or []:
+                ent, sal = (p.get('entrada') or '').strip(), (p.get('salida') or '').strip()
+                if not ent:
+                    raise UserError('Falta la hora de entrada del %s.' % _dia_txt(fecha))
+                if not sal and fecha != hoy:
+                    raise UserError('Falta la hora de salida del %s.' % _dia_txt(fecha))
+                ent_dt, ent_modo = originales.get((str(fecha), ent)) or (self._a_utc(fecha, ent, tz), 'manual')
+                vals = {'employee_id': emp.id, 'check_in': ent_dt, 'in_mode': ent_modo}
+                if sal:
+                    sal_dt, sal_modo = originales.get((str(fecha), sal)) or (self._a_utc(fecha, sal, tz), 'manual')
+                    if sal_dt <= ent_dt:
+                        raise UserError('El %s la salida queda antes de la entrada.' % _dia_txt(fecha))
+                    if sal_dt > ahora:
+                        raise UserError('El %s la salida es una hora que todavia no pasa.' % _dia_txt(fecha))
+                    vals.update({'check_out': sal_dt, 'out_mode': sal_modo})
+                nuevos.append(vals)
+        if not nuevos:
+            raise UserError('No quedo ninguna marca.')
+        nuevos.sort(key=lambda v: v['check_in'])
+        for a, b in zip(nuevos, nuevos[1:]):
+            if not a.get('check_out') or a['check_out'] > b['check_in']:
+                raise UserError('Las horas se enciman (%s). Revisalas.'
+                                % _dia_txt(self._loc(b['check_in'], tz).date()))
+        antes = [self._txt_marca(a, tz) for a in juego]
+        fechas = [self._loc(a.check_in, tz).date() for a in juego]
+        with self.env.cr.savepoint():
+            juego.unlink()
+            creados = Att.create(nuevos)
+        self._bitacora(emp, 'Marcas acomodadas por %s (el checador habia quedado al reves)'
+                       % self.env.user.name, antes, [self._txt_marca(a, tz) for a in creados])
+        fechas += [self._loc(a.check_in, tz).date() for a in creados]
+        self.env['ferba.asistencia.dia'].generar_periodo(min(fechas), max(fechas), [emp.id])
+        return True
+
+    @api.model
+    def revision_registrar_dia(self, dia_id, entrada, salida):
+        """Registra entrada y salida de un dia en que no checo pero si trabajo."""
+        self._exigir_grupo()
+        dia = self.env['ferba.asistencia.dia'].browse(int(dia_id)).exists()
+        if not dia:
+            raise UserError('Ese dia ya no esta en la lista. Actualiza la pantalla.')
+        emp = dia.employee_id
+        tz = self._tz(emp)
+        ent = self._a_utc(dia.fecha, entrada, tz)
+        sal = self._a_utc(dia.fecha, salida, tz)
+        if sal <= ent:
+            raise UserError('La salida tiene que ser despues de la entrada.')
+        att = self.env['hr.attendance'].create({
+            'employee_id': emp.id, 'check_in': ent, 'check_out': sal,
+            'in_mode': 'manual', 'out_mode': 'manual'})
+        self._bitacora(emp, 'Horas registradas por %s (no checo)' % self.env.user.name,
+                       None, [self._txt_marca(att, tz)])
+        self.env['ferba.asistencia.dia'].generar_periodo(dia.fecha, dia.fecha, [emp.id])
+        return True
+
+    @api.model
+    def revision_marcar_dia(self, dia_id, tipo, nota=''):
+        """Falta o justificada para un dia sin marca."""
+        self._exigir_grupo()
+        if tipo not in ('falta', 'justificada'):
+            raise UserError('Opcion no valida.')
+        nota = (nota or '').strip()
+        if tipo == 'justificada' and not nota:
+            raise UserError('Escribe el motivo (permiso, vacaciones, trabajo fuera...).')
+        dia = self.env['ferba.asistencia.dia'].browse(int(dia_id)).exists()
+        if not dia:
+            raise UserError('Ese dia ya no esta en la lista. Actualiza la pantalla.')
+        dia.write({'revision': tipo, 'revision_nota': nota or False,
+                   'revision_por': self.env.user.id, 'revision_el': fields.Datetime.now()})
+        self._bitacora(dia.employee_id, '%s el %s (%s)%s' % (
+            'Falta' if tipo == 'falta' else 'Dia justificado', _dia_txt(dia.fecha),
+            self.env.user.name, (': ' + nota) if nota else ''))
+        return True
+
+    @api.model
+    def revision_deshacer_dia(self, dia_id):
+        """Quita la falta / justificacion de un dia (vuelve a "por revisar")."""
+        self._exigir_grupo()
+        dia = self.env['ferba.asistencia.dia'].browse(int(dia_id)).exists()
+        if not dia or not dia.revision:
+            return True
+        antes = 'Falta' if dia.revision == 'falta' else 'Justificado'
+        dia.write({'revision': False, 'revision_nota': False,
+                   'revision_por': False, 'revision_el': False})
+        self._bitacora(dia.employee_id, 'Se quito "%s" del %s (%s)' % (
+            antes, _dia_txt(dia.fecha), self.env.user.name))
+        return True
+
+    @api.model
+    def revision_quien_checa(self, emp_id, checa):
+        """RH contesta una vez si esta persona debe checar."""
+        self._exigir_grupo()
+        emp = self.env['hr.employee'].browse(int(emp_id)).exists()
+        if not emp:
+            raise UserError('Empleado no encontrado.')
+        if checa:
+            emp.write({'ferba_checa_confirmado': True})
+            self._bitacora(emp, 'Debe checar (lo confirmo %s)' % self.env.user.name)
+        else:
+            emp.write({'ferba_controla_asistencia': False, 'ferba_checa_confirmado': False})
+            self._bitacora(emp, 'No checa: sale del control de asistencia (%s)' % self.env.user.name)
+        return True
+
+    # ------------------------------------------------------------------
+    # El corte de la semana
+    # ------------------------------------------------------------------
+    @api.model
+    def _periodo_semana(self, lunes, crear=False):
+        lunes = fields.Date.to_date(lunes)
+        lunes -= timedelta(days=lunes.weekday())
+        domingo = lunes + timedelta(days=6)
+        Periodo = self.env['ferba.periodo']
+        periodo = Periodo.search([('fecha_inicio', '=', lunes), ('fecha_fin', '=', domingo)], limit=1)
+        if not periodo and crear:
+            if lunes.month == domingo.month:
+                nombre = 'Semana %d-%d %s %d' % (lunes.day, domingo.day, MESES[domingo.month - 1], domingo.year)
+            else:
+                nombre = 'Semana %d %s - %d %s %d' % (lunes.day, MESES[lunes.month - 1], domingo.day,
+                                                      MESES[domingo.month - 1], domingo.year)
+            periodo = Periodo.create({'name': nombre, 'fecha_inicio': lunes, 'fecha_fin': domingo})
+        return lunes, domingo, periodo
+
+    @api.model
+    def revision_aprobar_semana(self, lunes):
+        """Aprueba la semana para la contadora: la cierra con candado."""
+        self._exigir_grupo()
+        hoy = self._hoy()
+        lunes, domingo, periodo = self._periodo_semana(lunes)
+        if domingo >= hoy:
+            raise UserError('La semana termina el %s: se aprueba cuando ya paso.' % _dia_txt(domingo))
+        casos = self._casos(lunes, domingo)
+        pendientes = sum(len(casos[k]) for k in ('sin_salida', 'cadenas', 'largas', 'no_checo'))
+        if pendientes:
+            raise UserError('Faltan %d casos de esta semana en "Por revisar".' % pendientes)
+        if casos['quien']:
+            raise UserError('Falta decidir si %d personas deben checar (al final de "Por revisar").'
+                            % len(casos['quien']))
+        checan, _dudosos = self._checadores()
+        Dia = self.env['ferba.asistencia.dia']
+        Dia.generar_periodo(lunes, domingo, checan.ids)
+        # El corte impreso sale de estas filas: solo quien checa.
+        Dia.search([('fecha', '>=', lunes), ('fecha', '<=', domingo),
+                    ('employee_id', 'not in', checan.ids)]).unlink()
+        lunes, domingo, periodo = self._periodo_semana(lunes, crear=True)
+        periodo.action_cerrar()
+        return True
+
+    @api.model
+    def revision_reabrir_semana(self, lunes):
+        self._exigir_grupo()
+        _l, _d, periodo = self._periodo_semana(lunes)
+        if periodo:
+            periodo.action_reabrir()
+        return True
+
+    @api.model
+    def revision_imprimir_semana(self, lunes):
+        self._exigir_grupo()
+        _l, _d, periodo = self._periodo_semana(lunes)
+        if not periodo:
+            raise UserError('Primero aprueba la semana.')
+        return self.env.ref('ferba_asistencia.action_report_cierre_periodo').report_action(periodo)

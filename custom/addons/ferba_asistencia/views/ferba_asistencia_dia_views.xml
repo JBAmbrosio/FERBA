@@ -132,13 +132,4 @@
         <field name="target">new</field>
     </record>
 
-    <!-- Menus bajo "Control de Asistencia" -->
-    <menuitem id="menu_ferba_asistencia_lista" name="Lista por periodo"
-              parent="menu_ferba_asistencia_root"
-              action="action_ferba_asistencia_dia" sequence="20"/>
-
-    <menuitem id="menu_ferba_asistencia_generar" name="Generar periodo"
-              parent="menu_ferba_asistencia_root"
-              action="action_ferba_asistencia_generar" sequence="30"/>
-
 </odoo>
