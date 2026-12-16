@@ -90,8 +90,6 @@
               web_icon="ferba_asistencia,static/description/icon.png" sequence="55"
               groups="ferba_asistencia.group_ferba_asistencia"/>
 
-    <menuitem id="menu_ferba_asistencia_control" name="Por corregir / validar"
-              parent="menu_ferba_asistencia_root"
-              action="action_ferba_control_asistencia" sequence="10"/>
+    <!-- Los menus hijos viven en ferba_dashboard_views.xml (se cargan al final). -->
 
 </odoo>

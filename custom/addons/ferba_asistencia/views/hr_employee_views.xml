@@ -10,6 +10,7 @@
         <field name="arch" type="xml">
             <xpath expr="//field[@name='department_id']" position="after">
                 <field name="ferba_controla_asistencia"/>
+                <field name="ferba_checa_confirmado" invisible="not ferba_controla_asistencia"/>
             </xpath>
         </field>
     </record>

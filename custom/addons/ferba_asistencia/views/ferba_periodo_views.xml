@@ -82,8 +82,4 @@
         </field>
     </record>
 
-    <menuitem id="menu_ferba_asistencia_periodos" name="Periodos de nomina"
-              parent="menu_ferba_asistencia_root"
-              action="action_ferba_periodo" sequence="40"/>
-
 </odoo>

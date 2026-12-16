@@ -7,11 +7,16 @@ corrija en linea y las valide. No toca la nomina: solo agrega el control de
 calidad del dato encima del modulo nativo de Asistencias.
 """
 
+import pytz
+
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-# Jornada mas larga que esto = casi seguro falto una marca (no un turno real).
-UMBRAL_HORAS = 12.0
+# Una marca en el MISMO dia mas larga que esto = casi seguro falto una marca.
+# Medido en diciembre de 2026: el taller marca 06:50-19:30 (12.7 h) todos los dias,
+# asi que el umbral anterior de 12 h llenaba la revision de jornadas reales.
+UMBRAL_HORAS = 14.0
+TZ_DEFAULT = 'America/Mazatlan'
 
 
 class HrAttendance(models.Model):
@@ -24,6 +29,7 @@ class HrAttendance(models.Model):
     tipo_revision = fields.Selection(
         selection=[
             ('sin_salida', 'Sin salida'),
+            ('cruzada', 'Pasa de un dia a otro'),
             ('jornada_larga', 'Jornada muy larga'),
             ('sin_horas', 'Sin horas'),
         ],
@@ -38,7 +44,7 @@ class HrAttendance(models.Model):
                                    readonly=True, copy=False)
     validada_el = fields.Datetime(string='Validada el', readonly=True, copy=False)
 
-    @api.depends('check_in', 'check_out', 'worked_hours')
+    @api.depends('check_in', 'check_out', 'worked_hours', 'employee_id')
     def _compute_revision(self):
         for a in self:
             tipo = False
@@ -47,7 +53,15 @@ class HrAttendance(models.Model):
                 tipo, motivo = 'sin_salida', 'Sin salida'
             elif a.check_out:
                 wh = a.worked_hours or 0.0
-                if wh > UMBRAL_HORAS:
+                tz = pytz.timezone(a.employee_id.tz or TZ_DEFAULT)
+                dia_in = pytz.UTC.localize(a.check_in).astimezone(tz).date()
+                dia_out = pytz.UTC.localize(a.check_out).astimezone(tz).date()
+                if dia_in != dia_out:
+                    # El checador es un interruptor: una salida olvidada hace que la
+                    # siguiente marca cierre la vieja y todo quede al reves.
+                    tipo = 'cruzada'
+                    motivo = 'Pasa de un dia a otro (%.1f h)' % wh
+                elif wh >= UMBRAL_HORAS:
                     tipo = 'jornada_larga'
                     motivo = 'Jornada muy larga (%.1f h)' % wh
                 elif wh <= 0.0:

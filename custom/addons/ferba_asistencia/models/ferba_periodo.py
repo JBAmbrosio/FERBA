@@ -49,7 +49,7 @@ class FerbaPeriodo(models.Model):
             for d in dias:
                 if d.estado not in ('descanso', 'festivo'):
                     lab += 1
-                if d.estado == 'ausente':
+                if d.estado == 'ausente' and d.revision != 'justificada':
                     aus += 1
                 elif d.estado == 'incompleto':
                     inc += 1
@@ -76,6 +76,9 @@ class FerbaPeriodo(models.Model):
             elif d.estado == 'corta':
                 v['trabajados'] += 1
                 v['cortas'] += 1
+            elif d.estado == 'ausente' and d.revision == 'justificada':
+                # RH lo justifico (permiso, trabajo fuera...): no es falta.
+                v['permisos'] += 1
             elif d.estado == 'ausente':
                 v['ausentes'] += 1
             elif d.estado == 'incompleto':
