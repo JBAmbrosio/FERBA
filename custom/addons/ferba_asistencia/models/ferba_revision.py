@@ -270,6 +270,13 @@ class FerbaAsistenciaRevision(models.AbstractModel):
             })
 
         # 4) No checo: dia laborable sin marca de alguien que si checa.
+        # Un dia dentro de una cadena al reves NO se pregunta aqui: su marca esta en
+        # la cadena (ej. la entrada de las 06:43 quedo como "salida" del dia anterior)
+        # y al acomodarla el dia recibe sus horas. Preguntarlo antes invitaria a poner
+        # una falta que no lo es; si tras acomodar sigue sin marca, aparece entonces.
+        en_cadena = set()
+        for c in casos['cadenas']:
+            en_cadena |= self._dias_cadena(c)
         checan, dudosos = self._checadores()
         ayer = min(hasta, hoy - timedelta(days=1))
         if checan and desde <= ayer:
@@ -278,6 +285,8 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                                  ('fecha', '>=', desde), ('fecha', '<=', ayer),
                                  ('estado', '=', 'ausente'), ('revision', '=', False)],
                                 order='fecha desc, employee_id'):
+                if (d.employee_id.id, str(d.fecha)) in en_cadena:
+                    continue
                 h_ini, h_fin = self._horario(d.employee_id, d.fecha)
                 casos['no_checo'].append({
                     'id': d.id, 'clave': 'n%d' % d.id,
@@ -296,17 +305,27 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         return casos
 
     @api.model
+    def _dias_cadena(self, c):
+        """(empleado, fecha) de una cadena: del dia de su primera entrada al de su
+        ultima salida, con los dias de en medio."""
+        tz = self._tz()
+        cad = self.env['hr.attendance'].browse(c['att_ids'])
+        d = min(self._loc(a.check_in, tz).date() for a in cad)
+        fin = max(self._loc(a.check_out or a.check_in, tz).date() for a in cad)
+        dias = set()
+        while d <= fin:
+            dias.add((c['emp_id'], str(d)))
+            d += timedelta(days=1)
+        return dias
+
+    @api.model
     def _dias_con_caso(self, casos):
         """(empleado, fecha) que tienen algo pendiente, para pintar el corte."""
         marcas = set()
         for c in casos['sin_salida'] + casos['largas'] + casos['no_checo']:
             marcas.add((c['emp_id'], c['fecha']))
         for c in casos['cadenas']:
-            for a in self.env['hr.attendance'].browse(c['att_ids']):
-                tz = self._tz(a.employee_id)
-                marcas.add((c['emp_id'], str(self._loc(a.check_in, tz).date())))
-                if a.check_out:
-                    marcas.add((c['emp_id'], str(self._loc(a.check_out, tz).date())))
+            marcas |= self._dias_cadena(c)
         return marcas
 
     # ------------------------------------------------------------------
