@@ -93,6 +93,7 @@ class HrAttendance(models.Model):
     @api.depends('check_in', 'check_out', 'worked_hours', 'ferba_salida_olvidada')
     def _compute_revision(self):
         tz = tz_operacion(self.env)
+        corte = hora_corte(self.env)
         for a in self:
             tipo = False
             motivo = ''
@@ -102,8 +103,10 @@ class HrAttendance(models.Model):
                 tipo, motivo = 'sin_salida', 'Sin salida'
             elif a.check_out:
                 wh = a.worked_hours or 0.0
-                dia_in = pytz.UTC.localize(a.check_in).astimezone(tz).date()
-                dia_out = pytz.UTC.localize(a.check_out).astimezone(tz).date()
+                # Dia del checador (arranca a las 4): salir a las 00:30 es una jornada
+                # larga del mismo dia, no una marca al reves.
+                dia_in = dia_operacion(self.env, a.check_in, tz, corte)
+                dia_out = dia_operacion(self.env, a.check_out, tz, corte)
                 if dia_in != dia_out:
                     # El checador es un interruptor: una salida olvidada hace que la
                     # siguiente marca cierre la vieja y todo quede al reves.

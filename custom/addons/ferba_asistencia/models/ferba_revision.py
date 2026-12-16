@@ -26,7 +26,7 @@ from markupsafe import Markup
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
-from .hr_attendance import hora_corte, tz_operacion
+from .hr_attendance import dia_operacion, hora_corte, tz_operacion
 
 _logger = logging.getLogger(__name__)
 
@@ -177,8 +177,9 @@ class FerbaAsistenciaRevision(models.AbstractModel):
     # ------------------------------------------------------------------
     @api.model
     def _cruza(self, att, tz):
-        return bool(att.check_out) and \
-            self._loc(att.check_in, tz).date() != self._loc(att.check_out, tz).date()
+        # Por dia del checador (arranca a las 4): una salida a las 00:30 no es "al reves".
+        return bool(att.check_out) and not att.ferba_salida_olvidada and \
+            dia_operacion(self.env, att.check_in, tz) != dia_operacion(self.env, att.check_out, tz)
 
     @api.model
     def _cadenas(self, desde, hasta):
@@ -278,7 +279,7 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         for a in largas:
             tz = self._tz(a.employee_id)
             ent, sal = self._loc(a.check_in, tz), self._loc(a.check_out, tz)
-            if ent.date() != sal.date() or not (desde <= ent.date() <= hasta):
+            if self._cruza(a, tz) or not (desde <= ent.date() <= hasta):
                 continue
             casos['largas'].append({
                 'id': a.id, 'clave': 'l%d' % a.id,

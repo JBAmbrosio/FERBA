@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Control de Asistencia',
-    'version': '19.0.4.2.0',
+    'version': '19.0.4.2.1',
     'summary': 'Revision de asistencia para RH: lo que hay que arreglar antes del '
                'corte y el corte de la semana, sin Excel.',
     'description': """
