@@ -26,9 +26,10 @@ from markupsafe import Markup
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
+from .hr_attendance import tz_operacion
+
 _logger = logging.getLogger(__name__)
 
-TZ_DEFAULT = 'America/Mazatlan'
 GRUPO = 'ferba_asistencia.group_ferba_asistencia'
 # Dos marcas a menos de esto son la misma (doble toque o la marca con la que se
 # "resincroniza" el interruptor). Corto a proposito: una comida dura mas.
@@ -72,11 +73,12 @@ class FerbaAsistenciaRevision(models.AbstractModel):
 
     @api.model
     def _tz(self, emp=None):
-        return pytz.timezone((emp and emp.tz) or TZ_DEFAULT)
+        # Una sola zona para todos: la de cada ficha no es confiable (ver tz_operacion).
+        return tz_operacion(self.env)
 
     @api.model
     def _hoy(self, tz=None):
-        return datetime.now(tz or pytz.timezone(TZ_DEFAULT)).date()
+        return datetime.now(tz or self._tz()).date()
 
     @staticmethod
     def _loc(dt, tz):

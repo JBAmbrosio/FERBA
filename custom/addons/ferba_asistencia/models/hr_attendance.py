@@ -19,6 +19,22 @@ UMBRAL_HORAS = 14.0
 TZ_DEFAULT = 'America/Mazatlan'
 
 
+def tz_operacion(env):
+    """Zona horaria del checador, la misma para todos.
+
+    NO se usa la zona de cada empleado: medido en produccion (16-dic-2026), todos
+    los que checan estan en Culiacan, pero 11 tienen "UTC" en su ficha, otros
+    Chihuahua o Los Angeles, y un horario esta en UTC. Con esa zona una salida
+    a las 19:30 caia "al dia siguiente" y una hora capturada a las 08:00 se
+    guardaba como la 01:00. Se cambia con el parametro ferba_asistencia.tz.
+    """
+    nombre = env['ir.config_parameter'].sudo().get_param('ferba_asistencia.tz') or TZ_DEFAULT
+    try:
+        return pytz.timezone(nombre)
+    except pytz.UnknownTimeZoneError:
+        return pytz.timezone(TZ_DEFAULT)
+
+
 class HrAttendance(models.Model):
     _inherit = 'hr.attendance'
 
@@ -44,8 +60,9 @@ class HrAttendance(models.Model):
                                    readonly=True, copy=False)
     validada_el = fields.Datetime(string='Validada el', readonly=True, copy=False)
 
-    @api.depends('check_in', 'check_out', 'worked_hours', 'employee_id')
+    @api.depends('check_in', 'check_out', 'worked_hours')
     def _compute_revision(self):
+        tz = tz_operacion(self.env)
         for a in self:
             tipo = False
             motivo = ''
@@ -53,7 +70,6 @@ class HrAttendance(models.Model):
                 tipo, motivo = 'sin_salida', 'Sin salida'
             elif a.check_out:
                 wh = a.worked_hours or 0.0
-                tz = pytz.timezone(a.employee_id.tz or TZ_DEFAULT)
                 dia_in = pytz.UTC.localize(a.check_in).astimezone(tz).date()
                 dia_out = pytz.UTC.localize(a.check_out).astimezone(tz).date()
                 if dia_in != dia_out:

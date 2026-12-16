@@ -18,6 +18,8 @@ import pytz
 
 from odoo import api, fields, models
 
+from .hr_attendance import tz_operacion
+
 # Trabajo menos que esta fraccion de lo esperado (y marco algo) = jornada corta.
 FRACCION_CORTA = 0.75
 
@@ -81,7 +83,7 @@ class FerbaAsistenciaDia(models.Model):
     def action_ver_marcas(self):
         """Abre las marcas (hr.attendance) de ese empleado y dia."""
         self.ensure_one()
-        tz = pytz.timezone(self.employee_id.tz or 'America/Mazatlan')
+        tz = tz_operacion(self.env)
         ini = tz.localize(datetime.combine(self.fecha, datetime.min.time()))
         fin = ini + timedelta(days=1)
         ini_utc = ini.astimezone(pytz.UTC).replace(tzinfo=None)
@@ -137,10 +139,10 @@ class FerbaAsistenciaDia(models.Model):
             ('check_in', '>=', fields.Datetime.to_string(pad_ini)),
             ('check_in', '<', fields.Datetime.to_string(pad_fin)),
         ])
+        tz = tz_operacion(self.env)
         por_emp_dia = {}  # (emp_id, date) -> {'horas':.., 'n':.., 'abierta':bool}
         for m in marcas:
             emp = m.employee_id
-            tz = pytz.timezone(emp.tz or 'America/Mazatlan')
             local = pytz.UTC.localize(m.check_in).astimezone(tz)
             clave = (emp.id, local.date())
             agg = por_emp_dia.setdefault(clave, {'horas': 0.0, 'n': 0, 'abierta': False})
@@ -165,7 +167,6 @@ class FerbaAsistenciaDia(models.Model):
             ])
             for lv in permisos:
                 emp = lv.employee_id
-                tz = pytz.timezone(emp.tz or 'America/Mazatlan')
                 ini = pytz.UTC.localize(lv.date_from).astimezone(tz).date()
                 fin = pytz.UTC.localize(lv.date_to).astimezone(tz).date()
                 dd = max(ini, fecha_inicio)
