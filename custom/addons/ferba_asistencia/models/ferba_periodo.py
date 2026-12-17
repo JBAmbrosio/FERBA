@@ -36,9 +36,16 @@ class FerbaPeriodo(models.Model):
                                         compute='_compute_resumen')
 
     def _dias_del_periodo(self):
+        """Filas del periodo de las empresas ACTIVAS (las de la pantalla).
+
+        ferba.asistencia.dia no tiene regla por empresa: sin este filtro el
+        impreso tomaba tambien al empleado de otra empresa (FFB) y, al leer su
+        nombre, Odoo daba "Error de acceso" a quien no tiene esa empresa (16-dic).
+        """
         self.ensure_one()
         return self.env['ferba.asistencia.dia'].search([
-            ('fecha', '>=', self.fecha_inicio), ('fecha', '<=', self.fecha_fin)])
+            ('fecha', '>=', self.fecha_inicio), ('fecha', '<=', self.fecha_fin),
+            '|', ('company_id', '=', False), ('company_id', 'in', self.env.companies.ids)])
 
     def _compute_resumen(self):
         for p in self:

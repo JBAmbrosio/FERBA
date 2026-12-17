@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Control de Asistencia',
-    'version': '19.0.4.2.2',
+    'version': '19.0.4.3.0',
     'summary': 'Revision de asistencia para RH: lo que hay que arreglar antes del '
                'corte y el corte de la semana, sin Excel.',
     'description': """
@@ -14,7 +14,8 @@ entrada o salida las horas salen mal. Este modulo le da a RH UN solo lugar para:
   una salida olvidada invierte las marcas siguientes, "Acomodar" las vuelve a
   emparejar por dia); mas de 14 horas en un dia; no checaron (trabajo, falta o
   justificada); y quien no ha checado en 30 dias se pregunta una sola vez.
-- CORTE DE LA SEMANA: horas por persona y dia, aprobar (candado) e imprimir.
+- CORTE DE LA SEMANA (de miercoles a martes): horas por persona y dia, aprobar
+  (candado), imprimir y descargar en Excel.
 
 Cada correccion queda anotada en la ficha del empleado. Los indicadores y la
 lista por periodo quedan en "Avanzado" (solo administradores).

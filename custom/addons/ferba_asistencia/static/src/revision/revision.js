@@ -59,10 +59,10 @@ export class FerbaAsistenciaRevision extends Component {
         this.state.cargando = false;
     }
 
-    async cargarSemana(lunes = false) {
+    async cargarSemana(inicio = false) {
         this.state.cargandoSemana = true;
         try {
-            this.state.semana = await this.orm.call(M, "revision_semana", [lunes || false]);
+            this.state.semana = await this.orm.call(M, "revision_semana", [inicio || false]);
         } finally {
             this.state.cargandoSemana = false;
         }
@@ -74,7 +74,7 @@ export class FerbaAsistenciaRevision extends Component {
 
     async refrescar() {
         await this.cargar();
-        await this.cargarSemana(this.state.semana && this.state.semana.lunes);
+        await this.cargarSemana(this.state.semana && this.state.semana.inicio);
         await this.cargarConfig();
     }
 
@@ -253,8 +253,8 @@ export class FerbaAsistenciaRevision extends Component {
     }
 
     // ------------------------------------------------------------ semana
-    irSemana(lunes) {
-        return this.cargarSemana(lunes);
+    irSemana(inicio) {
+        return this.cargarSemana(inicio);
     }
 
     clicCelda(fila, c) {
@@ -284,7 +284,7 @@ export class FerbaAsistenciaRevision extends Component {
             body: `${s.titulo}: las marcas de esos días quedan cerradas con candado y la semana lista para imprimir. ¿Aprobar?`,
             confirmLabel: "Aprobar",
             confirm: () => this._hacer("semana",
-                () => this.orm.call(M, "revision_aprobar_semana", [s.lunes]),
+                () => this.orm.call(M, "revision_aprobar_semana", [s.inicio]),
                 "Semana aprobada."),
             cancel: () => {},
         });
@@ -297,15 +297,43 @@ export class FerbaAsistenciaRevision extends Component {
             body: `${s.titulo}: se quita el candado para poder corregir. ¿Reabrir?`,
             confirmLabel: "Reabrir",
             confirm: () => this._hacer("semana",
-                () => this.orm.call(M, "revision_reabrir_semana", [s.lunes]),
+                () => this.orm.call(M, "revision_reabrir_semana", [s.inicio]),
                 "Semana reabierta."),
             cancel: () => {},
         });
     }
 
     async imprimir() {
-        const act = await this.orm.call(M, "revision_imprimir_semana", [this.state.semana.lunes]);
+        const act = await this.orm.call(M, "revision_imprimir_semana", [this.state.semana.inicio]);
         await this.action.doAction(act);
+    }
+
+    // El mismo cierre en Excel: el servidor arma el archivo y aqui se descarga.
+    async excel() {
+        if (this.state.ocupado.excel) {
+            return;
+        }
+        this.state.ocupado.excel = true;
+        try {
+            const r = await this.orm.call(M, "revision_excel_semana", [this.state.semana.inicio]);
+            const bin = atob(r.datos);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+                bytes[i] = bin.charCodeAt(i);
+            }
+            const url = URL.createObjectURL(new Blob([bytes], {
+                type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            }));
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = r.nombre;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } finally {
+            delete this.state.ocupado.excel;
+        }
     }
 
     get bloqueoAprobar() {
