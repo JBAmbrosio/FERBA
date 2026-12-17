@@ -17,6 +17,7 @@ Y el corte de la semana: horas por persona y dia, aprobar (cierra el periodo con
 candado) e imprimir. Todo cambio deja constancia en la ficha del empleado.
 """
 
+import base64
 import logging
 from datetime import datetime, time, timedelta
 
@@ -26,6 +27,7 @@ from markupsafe import Markup
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
+from .corte_excel import construir_xlsx
 from .hr_attendance import dia_operacion, hora_corte, tz_operacion
 
 _logger = logging.getLogger(__name__)
@@ -37,9 +39,22 @@ MIN_DOBLE = 5
 UMBRAL_LARGA = 14.0
 DIAS_SIN_CHECAR = 30
 DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom']
+DIAS_LARGO = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
 MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
 MESES_LARGO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
                'septiembre', 'octubre', 'noviembre', 'diciembre']
+# La semana de nomina de FERBA va de miercoles a martes (Jennifer, RH, 16-dic-2026).
+# 0 = lunes ... 6 = domingo; se cambia con el parametro ferba_asistencia.inicio_semana.
+INICIO_SEMANA_DEFAULT = 2
+
+
+def inicio_semana(env):
+    """Dia en que arranca la semana del corte (0 = lunes ... 6 = domingo)."""
+    valor = env['ir.config_parameter'].sudo().get_param('ferba_asistencia.inicio_semana')
+    try:
+        return int(valor) % 7 if valor not in (None, False, '') else INICIO_SEMANA_DEFAULT
+    except (TypeError, ValueError):
+        return INICIO_SEMANA_DEFAULT
 
 
 def _hhmm(dt_local):
@@ -88,6 +103,12 @@ class FerbaAsistenciaRevision(models.AbstractModel):
     @api.model
     def _hoy(self, tz=None):
         return datetime.now(tz or self._tz()).date()
+
+    @api.model
+    def _ini_semana(self, fecha):
+        """Primer dia de la semana del corte que contiene `fecha`."""
+        fecha = fields.Date.to_date(fecha)
+        return fecha - timedelta(days=(fecha.weekday() - inicio_semana(self.env)) % 7)
 
     @staticmethod
     def _loc(dt, tz):
@@ -156,17 +177,16 @@ class FerbaAsistenciaRevision(models.AbstractModel):
     @api.model
     def _desde(self, hoy):
         """Desde cuando se revisa: el dia siguiente a la ultima semana aprobada;
-        si no hay ninguna, el lunes pasado (lo de antes ya se cerro con el Excel).
-        Una semana que se REABRE vuelve a entrar. Nunca mas de 45 dias atras."""
-        tope = hoy - timedelta(days=45)
-        tope -= timedelta(days=tope.weekday())
+        si no hay ninguna, el inicio de la semana pasada (lo de antes ya se cerro con
+        el Excel). Una semana que se REABRE vuelve a entrar. Nunca mas de 45 dias atras."""
+        tope = self._ini_semana(hoy - timedelta(days=45))
         Periodo = self.env['ferba.periodo']
         cerrado = Periodo.search([('estado', '=', 'cerrado')], order='fecha_fin desc', limit=1)
         desde = cerrado.fecha_fin + timedelta(days=1) if cerrado \
-            else hoy - timedelta(days=hoy.weekday() + 7)
+            else self._ini_semana(hoy) - timedelta(days=7)
         reabiertas = Periodo.search([('estado', '=', 'abierto'), ('fecha_inicio', '<', desde),
                                      ('fecha_inicio', '>=', tope)]).filtered(
-            lambda p: p.fecha_inicio.weekday() == 0
+            lambda p: p.fecha_inicio == self._ini_semana(p.fecha_inicio)
             and p.fecha_fin == p.fecha_inicio + timedelta(days=6))
         if reabiertas:
             desde = min(reabiertas.mapped('fecha_inicio'))
@@ -365,52 +385,58 @@ class FerbaAsistenciaRevision(models.AbstractModel):
 
     @api.model
     def _semana_por_defecto(self, hoy):
-        lunes_actual = hoy - timedelta(days=hoy.weekday())
-        lunes_pasado = lunes_actual - timedelta(days=7)
+        ini_actual = self._ini_semana(hoy)
+        ini_pasada = ini_actual - timedelta(days=7)
         aprobada = self.env['ferba.periodo'].search_count([
-            ('estado', '=', 'cerrado'), ('fecha_inicio', '=', lunes_pasado),
-            ('fecha_fin', '=', lunes_pasado + timedelta(days=6))])
-        return lunes_actual if aprobada else lunes_pasado
+            ('estado', '=', 'cerrado'), ('fecha_inicio', '=', ini_pasada),
+            ('fecha_fin', '=', ini_pasada + timedelta(days=6))])
+        return ini_actual if aprobada else ini_pasada
 
     @api.model
-    def revision_semana(self, lunes=False):
-        """El corte de una semana (lunes a domingo): horas por persona y dia."""
+    def _titulo_semana(self, ini, fin):
+        if ini.month == fin.month:
+            return 'Semana del %d al %d de %s' % (ini.day, fin.day, MESES_LARGO[fin.month - 1])
+        return 'Semana del %d de %s al %d de %s' % (
+            ini.day, MESES_LARGO[ini.month - 1], fin.day, MESES_LARGO[fin.month - 1])
+
+    @api.model
+    def revision_semana(self, inicio=False):
+        """El corte de una semana (de miercoles a martes, ver inicio_semana):
+        horas por persona y dia."""
         self._exigir_grupo()
         Dia = self.env['ferba.asistencia.dia']
         hoy = self._hoy()
-        if lunes:
-            lunes = fields.Date.to_date(lunes)
-            lunes -= timedelta(days=lunes.weekday())
-        else:
-            lunes = self._semana_por_defecto(hoy)
-        domingo = lunes + timedelta(days=6)
+        ini = self._ini_semana(inicio) if inicio else self._semana_por_defecto(hoy)
+        fin = ini + timedelta(days=6)
         checan, dudosos = self._checadores()
         periodo = self.env['ferba.periodo'].search([
-            ('fecha_inicio', '=', lunes), ('fecha_fin', '=', domingo)], limit=1)
+            ('fecha_inicio', '=', ini), ('fecha_fin', '=', fin)], limit=1)
         aprobada = bool(periodo and periodo.estado == 'cerrado')
         # Antes de donde empieza la revision (lo que ya se cerro con el Excel):
         # solo consulta, sin casos pendientes ni boton de aprobar.
-        consulta = not aprobada and domingo < self._desde(hoy)
-        hasta = min(domingo, hoy)
-        if lunes <= hasta and checan:
-            Dia.generar_periodo(lunes, hasta, checan.ids)
+        consulta = not aprobada and fin < self._desde(hoy)
+        hasta = min(fin, hoy)
+        if ini <= hasta and checan:
+            Dia.generar_periodo(ini, hasta, checan.ids)
         if consulta:
             casos = {'sin_salida': [], 'cadenas': [], 'largas': [], 'no_checo': [], 'quien': []}
         else:
-            casos = self._casos(lunes, domingo)
+            casos = self._casos(ini, fin)
         pendientes = sum(len(casos[k]) for k in ('sin_salida', 'cadenas', 'largas', 'no_checo'))
         con_caso = self._dias_con_caso(casos)
         filas_dia = Dia.search([('employee_id', 'in', checan.ids),
-                                ('fecha', '>=', lunes), ('fecha', '<=', domingo)])
+                                ('fecha', '>=', ini), ('fecha', '<=', fin)])
         por_clave = {(r.employee_id.id, r.fecha): r for r in filas_dia}
-        hay_domingo = any(r.fecha == domingo and r.horas_trabajadas for r in filas_dia)
-        n_dias = 7 if hay_domingo else 6
+        # El domingo solo sale si alguien trabajo ese dia (con la semana de
+        # miercoles a martes queda a media tabla).
+        hay_domingo = any(r.fecha.weekday() == 6 and r.horas_trabajadas for r in filas_dia)
+        fechas = [ini + timedelta(days=i) for i in range(7)]
+        fechas = [d for d in fechas if d.weekday() != 6 or hay_domingo]
 
         filas = []
         for emp in checan.sorted('name'):
             celdas, total, faltas = [], 0.0, 0
-            for i in range(n_dias):
-                d = lunes + timedelta(days=i)
+            for d in fechas:
                 r = por_clave.get((emp.id, d))
                 if d > hoy or not r:
                     celdas.append({'txt': '', 'cls': 'fut'})
@@ -437,28 +463,24 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                     # Solo en modo consulta: un dia sin marca que nadie reviso.
                     celdas.append({'txt': '–', 'cls': 'aus', 'title': 'No checó'})
                 else:
-                    celdas.append({'txt': _horas_txt(horas),
+                    celdas.append({'txt': _horas_txt(horas), 'h': horas,
                                    'cls': 'corta' if r.estado == 'corta' else 'ok'})
                     total += horas
             filas.append({'emp_id': emp.id, 'empleado': emp.name, 'celdas': celdas,
-                          'total': _horas_txt(total), 'faltas': faltas})
+                          'total': _horas_txt(total), 'total_h': total, 'faltas': faltas})
 
-        if lunes.month == domingo.month:
-            titulo = 'Semana del %d al %d de %s' % (lunes.day, domingo.day, MESES_LARGO[domingo.month - 1])
-        else:
-            titulo = 'Semana del %d de %s al %d de %s' % (
-                lunes.day, MESES_LARGO[lunes.month - 1], domingo.day, MESES_LARGO[domingo.month - 1])
         return {
-            'lunes': str(lunes),
-            'anterior': str(lunes - timedelta(days=7)),
-            'siguiente': str(lunes + timedelta(days=7)),
-            'hay_siguiente': lunes + timedelta(days=7) <= hoy,
-            'titulo': titulo,
-            'dias': [_dia_txt(lunes + timedelta(days=i)).rsplit(' ', 1)[0] for i in range(n_dias)],
+            'inicio': str(ini),
+            'lunes': str(ini),  # nombre viejo: una pestaña abierta antes de actualizar lo pide
+            'anterior': str(ini - timedelta(days=7)),
+            'siguiente': str(ini + timedelta(days=7)),
+            'hay_siguiente': ini + timedelta(days=7) <= hoy,
+            'titulo': self._titulo_semana(ini, fin),
+            'dias': [_dia_txt(d).rsplit(' ', 1)[0] for d in fechas],
             'filas': filas,
             'pendientes': pendientes,
             'dudosos': len(dudosos),
-            'terminada': domingo < hoy,
+            'terminada': fin < hoy,
             'consulta': consulta,
             'aprobada': aprobada,
             'aprobada_por': periodo.cerrado_por.name if aprobada else False,
@@ -737,9 +759,11 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                     'puesto': e.job_title or e.job_id.name or '',
                     'depto': e.department_id.name or ''}
 
+        ini = inicio_semana(self.env)
         return {'no_checan': [fila(e) for e in todos if not e.ferba_controla_asistencia],
                 'checan': [fila(e) for e in todos if e.ferba_controla_asistencia],
-                'zona_txt': self._tz().zone, 'hora_corte': hora_corte(self.env)}
+                'zona_txt': self._tz().zone, 'hora_corte': hora_corte(self.env),
+                'semana_txt': '%s a %s' % (DIAS_LARGO[ini], DIAS_LARGO[(ini + 6) % 7])}
 
     @api.model
     def revision_no_usa_checador(self, emp_ids, no_usa=True):
@@ -763,30 +787,29 @@ class FerbaAsistenciaRevision(models.AbstractModel):
     # El corte de la semana
     # ------------------------------------------------------------------
     @api.model
-    def _periodo_semana(self, lunes, crear=False):
-        lunes = fields.Date.to_date(lunes)
-        lunes -= timedelta(days=lunes.weekday())
-        domingo = lunes + timedelta(days=6)
+    def _periodo_semana(self, inicio, crear=False):
+        ini = self._ini_semana(inicio)
+        fin = ini + timedelta(days=6)
         Periodo = self.env['ferba.periodo']
-        periodo = Periodo.search([('fecha_inicio', '=', lunes), ('fecha_fin', '=', domingo)], limit=1)
+        periodo = Periodo.search([('fecha_inicio', '=', ini), ('fecha_fin', '=', fin)], limit=1)
         if not periodo and crear:
-            if lunes.month == domingo.month:
-                nombre = 'Semana %d-%d %s %d' % (lunes.day, domingo.day, MESES[domingo.month - 1], domingo.year)
+            if ini.month == fin.month:
+                nombre = 'Semana %d-%d %s %d' % (ini.day, fin.day, MESES[fin.month - 1], fin.year)
             else:
-                nombre = 'Semana %d %s - %d %s %d' % (lunes.day, MESES[lunes.month - 1], domingo.day,
-                                                      MESES[domingo.month - 1], domingo.year)
-            periodo = Periodo.create({'name': nombre, 'fecha_inicio': lunes, 'fecha_fin': domingo})
-        return lunes, domingo, periodo
+                nombre = 'Semana %d %s - %d %s %d' % (ini.day, MESES[ini.month - 1], fin.day,
+                                                      MESES[fin.month - 1], fin.year)
+            periodo = Periodo.create({'name': nombre, 'fecha_inicio': ini, 'fecha_fin': fin})
+        return ini, fin, periodo
 
     @api.model
-    def revision_aprobar_semana(self, lunes):
+    def revision_aprobar_semana(self, inicio):
         """Aprueba la semana para la contadora: la cierra con candado."""
         self._exigir_grupo()
         hoy = self._hoy()
-        lunes, domingo, periodo = self._periodo_semana(lunes)
-        if domingo >= hoy:
-            raise UserError('La semana termina el %s: se aprueba cuando ya paso.' % _dia_txt(domingo))
-        casos = self._casos(lunes, domingo)
+        ini, fin, periodo = self._periodo_semana(inicio)
+        if fin >= hoy:
+            raise UserError('La semana termina el %s: se aprueba cuando ya paso.' % _dia_txt(fin))
+        casos = self._casos(ini, fin)
         pendientes = sum(len(casos[k]) for k in ('sin_salida', 'cadenas', 'largas', 'no_checo'))
         if pendientes:
             raise UserError('Faltan %d casos de esta semana en "Por revisar".' % pendientes)
@@ -795,26 +818,79 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                             % len(casos['quien']))
         checan, _dudosos = self._checadores()
         Dia = self.env['ferba.asistencia.dia']
-        Dia.generar_periodo(lunes, domingo, checan.ids)
-        # El corte impreso sale de estas filas: solo quien checa.
-        Dia.search([('fecha', '>=', lunes), ('fecha', '<=', domingo),
+        Dia.generar_periodo(ini, fin, checan.ids)
+        # El corte impreso sale de estas filas: solo quien checa. Solo se tocan las
+        # empresas que estan activas: las filas de otra empresa (FFB) no son de
+        # quien aprueba, y antes se borraban aqui y el cron de la noche las volvia
+        # a crear.
+        Dia.search([('fecha', '>=', ini), ('fecha', '<=', fin),
+                    ('company_id', 'in', self.env.companies.ids),
                     ('employee_id', 'not in', checan.ids)]).unlink()
-        lunes, domingo, periodo = self._periodo_semana(lunes, crear=True)
+        ini, fin, periodo = self._periodo_semana(ini, crear=True)
         periodo.action_cerrar()
         return True
 
     @api.model
-    def revision_reabrir_semana(self, lunes):
+    def revision_reabrir_semana(self, inicio):
         self._exigir_grupo()
-        _l, _d, periodo = self._periodo_semana(lunes)
+        _i, _f, periodo = self._periodo_semana(inicio)
         if periodo:
             periodo.action_reabrir()
         return True
 
     @api.model
-    def revision_imprimir_semana(self, lunes):
+    def revision_imprimir_semana(self, inicio):
         self._exigir_grupo()
-        _l, _d, periodo = self._periodo_semana(lunes)
+        _i, _f, periodo = self._periodo_semana(inicio)
         if not periodo:
             raise UserError('Primero aprueba la semana.')
         return self.env.ref('ferba_asistencia.action_report_cierre_periodo').report_action(periodo)
+
+    @api.model
+    def revision_excel_semana(self, inicio):
+        """El cierre de la semana aprobada en Excel: lo mismo que el impreso
+        (Resumen), la tabla persona x dia de la pantalla (Por dia) y cada marca
+        con su entrada y salida (Marcas). Devuelve {nombre, datos (base64)}."""
+        self._exigir_grupo()
+        ini, fin, periodo = self._periodo_semana(inicio)
+        if not periodo or periodo.estado != 'cerrado':
+            raise UserError('Primero aprueba la semana.')
+        semana = self.revision_semana(str(ini))
+        tz = self._tz()
+        emp_ids = [f['emp_id'] for f in semana['filas']]
+        atts = self.env['hr.attendance'].search([
+            ('employee_id', 'in', emp_ids),
+            ('check_in', '>=', self._a_utc(ini, '00:00', tz)),
+            ('check_in', '<', self._a_utc(fin + timedelta(days=1), '00:00', tz)),
+        ], order='check_in')
+        marcas = []
+        for a in atts.sorted(lambda x: ((x.employee_id.name or '').lower(), x.check_in)):
+            ent = self._loc(a.check_in, tz)
+            sal = self._loc(a.check_out, tz) if a.check_out and not a.ferba_salida_olvidada else None
+            marcas.append({
+                'empleado': a.employee_id.name, 'fecha': ent.date(), 'dia': DIAS[ent.weekday()],
+                'entrada': ent.replace(tzinfo=None), 'salida': sal and sal.replace(tzinfo=None),
+                'horas': a.worked_hours if sal else None,
+            })
+        empleados = []
+        for r in periodo._resumen_empleados():
+            fila = dict(r, empleado=r['empleado'].name)
+            empleados.append(fila)
+        datos = {
+            'empresa': ', '.join(self.env.companies.mapped('name')),
+            'periodo': periodo.name,
+            'rango': 'Del %s al %s' % (_dia_txt(ini) + ' %d' % ini.year, _dia_txt(fin) + ' %d' % fin.year),
+            'titulo_semana': semana['titulo'],
+            'aprobada': 'Aprobada por %s' % (periodo.cerrado_por.name or '') if periodo.cerrado_por else 'Aprobada',
+            'zona': tz.zone,
+            'resumen': {
+                'laborables': periodo.resumen_laborables, 'ausencias': periodo.resumen_ausencias,
+                'incompletos': periodo.resumen_incompletos, 'cumplimiento': periodo.resumen_cumplimiento,
+            },
+            'empleados': empleados,
+            'dias': semana['dias'],
+            'filas': semana['filas'],
+            'marcas': marcas,
+        }
+        return {'nombre': 'Cierre de asistencia - %s.xlsx' % periodo.name,
+                'datos': base64.b64encode(construir_xlsx(datos)).decode()}

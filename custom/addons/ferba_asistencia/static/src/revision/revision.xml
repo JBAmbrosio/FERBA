@@ -274,6 +274,7 @@
                             <p class="fr-muted">Las horas de esta pantalla se muestran en la zona horaria de tu usuario
                                 (<t t-esc="cfg.zona_txt"/>). El día del checador empieza a las <t t-esc="cfg.hora_corte"/>:00:
                                 una salida antes de esa hora todavía es del día anterior.</p>
+                            <p class="fr-muted">La semana del corte va de <t t-esc="cfg.semana_txt"/>.</p>
                         </div>
                     </section>
                 </t>
@@ -294,6 +295,9 @@
                             <div class="fr-semana-act" t-if="!s.consulta">
                                 <t t-if="s.aprobada">
                                     <button class="fr-btn fr-btn-link" t-on-click="() => this.reabrir()">Reabrir</button>
+                                    <button class="fr-btn" t-att-disabled="state.ocupado.excel"
+                                            title="Descarga el cierre en Excel"
+                                            t-on-click="() => this.excel()"><i class="fa fa-file-excel-o"/> Excel</button>
                                     <button class="fr-btn fr-btn-pri" t-on-click="() => this.imprimir()"><i class="fa fa-print"/> Imprimir</button>
                                 </t>
                                 <button t-else="" class="fr-btn fr-btn-pri"
