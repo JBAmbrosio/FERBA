@@ -30,6 +30,7 @@ export class FerbaAsistenciaRevision extends Component {
             buscar: "",
             ocupado: {},
             abierto: {},
+            antes: null,
         });
         // Una tras otra: las dos regeneran los dias de la semana.
         onWillStart(async () => {
@@ -254,6 +255,7 @@ export class FerbaAsistenciaRevision extends Component {
 
     // ------------------------------------------------------------ semana
     irSemana(inicio) {
+        this.state.antes = null;
         return this.cargarSemana(inicio);
     }
 
@@ -261,6 +263,9 @@ export class FerbaAsistenciaRevision extends Component {
         if (c.cls === "pend") {
             this.irTab("revisar");
             return;
+        }
+        if (c.antes) {
+            return this.abrirAntes(fila, c);
         }
         const s = this.state.semana;
         if (!c.dia_id || (s && (s.aprobada || s.consulta))) {
@@ -275,6 +280,94 @@ export class FerbaAsistenciaRevision extends Component {
                 () => this.orm.call(M, "revision_deshacer_dia", [c.dia_id])),
             cancel: () => {},
         });
+    }
+
+    // ------------------------------------------------------------ llego antes de su hora
+    // Las horas cuentan desde la entrada de su horario; lo de antes solo si RH lo autoriza.
+    _fmtHoras(h) {
+        const m = Math.round((h || 0) * 60);
+        return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+    }
+
+    // "1:10" o "1.5" -> horas; lo que no se entienda -> null.
+    _leeHoras(t) {
+        t = (t || "").trim();
+        let m = t.match(/^(\d{1,2}):(\d{1,2})$/);
+        if (m && Number(m[2]) < 60) {
+            return Number(m[1]) + Number(m[2]) / 60;
+        }
+        m = t.match(/^\d+(?:[.,]\d+)?$/);
+        return m ? parseFloat(t.replace(",", ".")) : null;
+    }
+
+    async abrirAntes(fila, c) {
+        const id = c.antes.dia_id;
+        if (this.state.antes && this.state.antes.dia_id === id) {
+            this.state.antes = null;
+            return;
+        }
+        const d = await this.orm.call(M, "revision_antes", [id]);
+        d.emp_id = fila.emp_id;
+        d.horas_in = this._fmtHoras(d.aut_h || d.antes_h);
+        d.nota_in = d.nota || "";
+        this.state.antes = d;
+    }
+
+    cerrarAntes() {
+        this.state.antes = null;
+    }
+
+    get antesEditable() {
+        const s = this.state.semana;
+        const a = this.state.antes;
+        return Boolean(a && !a.bloqueada && s && !s.aprobada && !s.consulta);
+    }
+
+    get antesOtrosDias() {
+        const a = this.state.antes;
+        return Boolean(a && a.semana_pend_ids.some((id) => id !== a.dia_id));
+    }
+
+    _autorizarAntes(ids, horas, aviso) {
+        const a = this.state.antes;
+        return this._hacer(`antes${a.dia_id}`, async () => {
+            await this.orm.call(M, "revision_antes_autorizar", [ids, horas, a.nota_in || ""]);
+            this.state.antes = null;
+        }, aviso);
+    }
+
+    antesTodo() {
+        const a = this.state.antes;
+        return this._autorizarAntes([a.dia_id], false,
+            `${a.empleado}: cuentan las ${a.antes_txt} antes de su hora.`);
+    }
+
+    antesNada() {
+        const a = this.state.antes;
+        return this._autorizarAntes([a.dia_id], 0,
+            `${a.empleado}: lo de antes de su hora no cuenta.`);
+    }
+
+    antesGuardar() {
+        const a = this.state.antes;
+        const h = this._leeHoras(a.horas_in);
+        if (h === null) {
+            this.notification.add("Escribe las horas como 1:10.", { type: "warning" });
+            return;
+        }
+        if (h > a.antes_h + 1 / 120) {
+            this.notification.add(`Llegó ${a.antes_txt} antes: no se puede autorizar más que eso.`,
+                { type: "warning" });
+            return;
+        }
+        return this._autorizarAntes([a.dia_id], h,
+            `${a.empleado}: cuentan ${this._fmtHoras(h)} de las ${a.antes_txt} antes de su hora.`);
+    }
+
+    antesSemana() {
+        const a = this.state.antes;
+        return this._autorizarAntes(a.semana_pend_ids, false,
+            `${a.empleado}: cuenta todo lo de antes de su hora en la semana (${a.semana_pend_txt}).`);
     }
 
     aprobar() {

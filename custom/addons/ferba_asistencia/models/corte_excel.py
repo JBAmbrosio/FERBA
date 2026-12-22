@@ -31,6 +31,7 @@ LEYENDA = [
     ('–', 'no checó', GRIS),
     ('6:10', 'jornada corta (fondo ámbar)', AMBAR),
     ('·', 'descanso', GRIS),
+    ('8:00', 'con nota: llegó antes de su hora (lo que no autorizó RH no cuenta)', '#FFFFFF'),
 ]
 
 
@@ -104,9 +105,10 @@ def construir_xlsx(d):
     ws.write_number(5, 7, (r['cumplimiento'] or 0.0) / 100.0, f_pct)
 
     cols = ['Empleado', 'Laborables', 'Trabajados', 'Ausencias', 'Incompletos', 'Permisos',
-            'H. trab.', 'H. esp.', 'Extra']
+            'H. trab.', 'H. esp.', 'Extra', 'Antes de su hora (no cuenta)']
     fila0 = 7
     ws.set_row(fila0, 28)
+    ws.set_column(9, 9, 14)
     for c, t in enumerate(cols):
         ws.write(fila0, c, t, f_head_izq if c == 0 else f_head)
     fila = fila0 + 1
@@ -116,9 +118,16 @@ def construir_xlsx(d):
             ws.write_number(fila, c, e[k], f_ent)
         for c, k in enumerate(['h_trab', 'h_esp', 'extra'], 6):
             ws.write_number(fila, c, round(e[k], 1), f_dec)
+        if e.get('h_antes'):
+            ws.write_number(fila, 9, round(e['h_antes'], 1), f_dec)
+        else:
+            ws.write_blank(fila, 9, None, f_dec)
         fila += 1
     ws.repeat_rows(fila0)
-    fila += 3
+    fila += 1
+    ws.write(fila, 0, 'Las horas cuentan desde la hora de entrada de su horario. Lo que checó antes '
+                      'de esa hora no cuenta, salvo lo que RH autorizó.', f_nota)
+    fila += 2
     ws.merge_range(fila, 5, fila, 8, 'Revisó y autorizó (RH / Contabilidad)', f_firma)
 
     # ------------------------------------------------------------ Por dia
@@ -150,7 +159,9 @@ def construir_xlsx(d):
                 ws.write_number(fila, c, _hora_excel(celda['h']), formato)
             else:
                 ws.write_string(fila, c, celda.get('txt') or '', formato)
-            if celda.get('title') and cls == 'just':
+            if celda.get('antes'):
+                ws.write_comment(fila, c, celda['antes']['nota'])
+            elif celda.get('title') and cls == 'just':
                 ws.write_comment(fila, c, celda['title'])
         ws.write_number(fila, n + 1, _hora_excel(f.get('total_h')), f_horas_tot)
         ws.write_number(fila, n + 2, f.get('faltas') or 0, f_centro)
