@@ -219,6 +219,43 @@
         .fr-c-pend { background: #f59e0b; }
     }
 
+    // ---------------------------------------------------------------- llego antes de su hora
+    .fr-temprano {
+        display: block; margin-top: 2px; font-size: 11.5px; font-weight: 600; line-height: 1.15;
+        font-style: normal; white-space: nowrap;
+        .fa { font-size: 10.5px; }
+    }
+    .fr-temprano-linea { display: inline-block; margin: 0 2px; }
+    .fr-temprano-pend { color: var(--fr-ambar); }
+    .fr-temprano-todo, .fr-temprano-parte { color: var(--fr-verde); }
+    .fr-tabla td.fr-c-clic { cursor: pointer; transition: background-color 120ms ease; }
+    @media (hover: hover) and (pointer: fine) {
+        .fr-tabla td.fr-c-clic:hover { background: #fdf6e7 !important; }
+    }
+    .fr-tabla td.is-sel { box-shadow: inset 0 0 0 2px var(--fr-brand); }
+    .fr-tabla tr.is-sel .fr-td-emp { color: var(--fr-brand); }
+    .fr-tabla .fr-tot .fr-temprano { font-weight: 600; }
+    .fr-tabla tr.fr-tr-panel td {
+        text-align: left; white-space: normal; border-top: 0; padding: 0 10px 12px;
+        background: var(--fr-card) !important;
+    }
+    .fr-antes-panel {
+        margin-top: 4px;
+        p { margin: 0 0 4px; }
+    }
+    .fr-antes-cab {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        h3 { margin-bottom: 6px; }
+    }
+    .fr-antes-marcas { font-size: 13px; }
+    .fr-antes-acc { margin-top: 10px; }
+    .fr-texto.fr-dur { flex: none; min-width: 0; width: 76px; text-align: center; }
+    .fr-antes-acc .fr-texto:not(.fr-dur) { max-width: 560px; }
+    .fr-antes-dia {
+        display: inline-block; margin: 0 10px 0 4px; white-space: nowrap;
+        &.is-este { color: var(--fr-ink); font-weight: 700; }
+    }
+
     @media (max-width: 720px) {
         .fr-who { width: 100%; }
         .fr-act { margin-left: 0; }

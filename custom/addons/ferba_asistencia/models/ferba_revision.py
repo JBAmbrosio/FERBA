@@ -28,6 +28,7 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 
 from .corte_excel import construir_xlsx
+from .ferba_asistencia_dia import MIN_ANTES, inicio_horario
 from .hr_attendance import dia_operacion, hora_corte, tz_operacion
 
 _logger = logging.getLogger(__name__)
@@ -434,8 +435,9 @@ class FerbaAsistenciaRevision(models.AbstractModel):
         fechas = [d for d in fechas if d.weekday() != 6 or hay_domingo]
 
         filas = []
+        hay_antes = False
         for emp in checan.sorted('name'):
-            celdas, total, faltas = [], 0.0, 0
+            celdas, total, faltas, antes_pend = [], 0.0, 0, 0.0
             for d in fechas:
                 r = por_clave.get((emp.id, d))
                 if d > hoy or not r:
@@ -463,11 +465,19 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                     # Solo en modo consulta: un dia sin marca que nadie reviso.
                     celdas.append({'txt': '–', 'cls': 'aus', 'title': 'No checó'})
                 else:
-                    celdas.append({'txt': _horas_txt(horas), 'h': horas,
-                                   'cls': 'corta' if r.estado == 'corta' else 'ok'})
+                    celda = {'txt': _horas_txt(horas), 'h': horas,
+                             'cls': 'corta' if r.estado == 'corta' else 'ok'}
+                    antes = self._antes_celda(r)
+                    if antes:
+                        celda['antes'] = antes
+                        celda['title'] = antes['title']
+                        antes_pend += antes['pend_h']
+                        hay_antes = True
+                    celdas.append(celda)
                     total += horas
             filas.append({'emp_id': emp.id, 'empleado': emp.name, 'celdas': celdas,
-                          'total': _horas_txt(total), 'total_h': total, 'faltas': faltas})
+                          'total': _horas_txt(total), 'total_h': total, 'faltas': faltas,
+                          'antes_pend': _horas_txt(antes_pend) if antes_pend >= MIN_ANTES else ''})
 
         return {
             'inicio': str(ini),
@@ -478,6 +488,7 @@ class FerbaAsistenciaRevision(models.AbstractModel):
             'titulo': self._titulo_semana(ini, fin),
             'dias': [_dia_txt(d).rsplit(' ', 1)[0] for d in fechas],
             'filas': filas,
+            'hay_antes': hay_antes,
             'pendientes': pendientes,
             'dudosos': len(dudosos),
             'terminada': fin < hoy,
@@ -737,6 +748,148 @@ class FerbaAsistenciaRevision(models.AbstractModel):
             self._bitacora(emp, 'Debe checar (lo confirmo %s)' % self.env.user.name)
         else:
             self.revision_no_usa_checador([emp.id], True)
+        return True
+
+    # ------------------------------------------------------------------
+    # Llegar antes de su hora: no cuenta salvo que RH lo autorice
+    # ------------------------------------------------------------------
+    @api.model
+    def _antes_celda(self, r):
+        """Lo que la celda del corte dice de la llegada antes de su hora (o False)."""
+        antes = r.horas_antes or 0.0
+        if antes < MIN_ANTES:
+            return False
+        aut = min(r.antes_autorizado or 0.0, antes)
+        pend = antes - aut
+        if aut < MIN_ANTES:
+            estado = 'pend'
+            nota = 'Llegó %s antes de su hora: no cuenta.' % _horas_txt(antes)
+        elif pend < MIN_ANTES:
+            estado = 'todo'
+            nota = 'Llegó %s antes de su hora: autorizado por RH, sí cuenta.' % _horas_txt(antes)
+        else:
+            estado = 'parte'
+            nota = 'Llegó %s antes de su hora: RH autorizó %s.' % (_horas_txt(antes), _horas_txt(aut))
+        if r.antes_nota and aut >= MIN_ANTES:
+            nota += ' (%s)' % r.antes_nota
+        return {'dia_id': r.id, 'txt': _horas_txt(antes), 'aut': _horas_txt(aut),
+                'pend_h': pend if pend >= MIN_ANTES else 0.0, 'estado': estado, 'nota': nota,
+                'title': nota + ' Clic para ver o cambiar.'}
+
+    @api.model
+    def _semana_bloqueada(self, dia):
+        return bool(self.env['ferba.periodo'].periodos_que_cubren(dia.fecha, dia.employee_id.company_id))
+
+    @api.model
+    def revision_antes(self, dia_id):
+        """Detalle de un dia en que llego antes de su hora, para autorizarlo."""
+        self._exigir_grupo()
+        Dia = self.env['ferba.asistencia.dia']
+        dia = Dia.browse(int(dia_id)).exists()
+        if not dia:
+            raise UserError('Ese día ya no está. Actualiza la pantalla.')
+        emp = dia.employee_id
+        tz = self._tz()
+        tzop = tz_operacion(self.env)
+        ini = tzop.localize(datetime.combine(dia.fecha, time(0, 0))).astimezone(pytz.UTC).replace(tzinfo=None)
+        marcas = self.env['hr.attendance'].search([
+            ('employee_id', '=', emp.id), ('check_in', '>=', ini),
+            ('check_in', '<', ini + timedelta(days=1))], order='check_in')
+        h_ini = inicio_horario(emp.resource_calendar_id, dia.fecha)
+        antes = dia.horas_antes or 0.0
+        aut = min(dia.antes_autorizado or 0.0, antes)
+        ini_sem = self._ini_semana(dia.fecha)
+        semana = []
+        for d in Dia.search([('employee_id', '=', emp.id), ('fecha', '>=', ini_sem),
+                             ('fecha', '<=', ini_sem + timedelta(days=6)),
+                             ('horas_antes', '>=', MIN_ANTES)], order='fecha'):
+            c = self._antes_celda(d)
+            if c:
+                semana.append({'id': d.id, 'dia_txt': _dia_txt(d.fecha), 'antes': c['txt'],
+                               'aut': c['aut'], 'estado': c['estado'], 'pend_h': c['pend_h'],
+                               'este': d.id == dia.id})
+        return {
+            'dia_id': dia.id,
+            'empleado': emp.name,
+            'fecha_txt': '%s %d de %s' % (DIAS_LARGO[dia.fecha.weekday()], dia.fecha.day,
+                                          MESES_LARGO[dia.fecha.month - 1]),
+            'entrada': _hhmm(self._loc(marcas[0].check_in, tz)) if marcas else '',
+            'inicio': _hhmm_float(h_ini) if h_ini is not None else '',
+            'marcas': [self._txt_marca(a, tz) for a in marcas],
+            'antes_h': antes, 'antes_txt': _horas_txt(antes),
+            'aut_h': aut, 'aut_txt': _horas_txt(aut),
+            'checadas_txt': _horas_txt(dia.horas_checadas),
+            'cuentan_txt': _horas_txt(dia.horas_trabajadas),
+            'nota': dia.antes_nota or '',
+            'por': dia.antes_por.name if aut >= MIN_ANTES and dia.antes_por else '',
+            'el': self._loc(dia.antes_el, tz).strftime('%d/%m/%Y %H:%M')
+            if aut >= MIN_ANTES and dia.antes_el else '',
+            'bloqueada': self._semana_bloqueada(dia),
+            'semana': semana,
+            'semana_pend_ids': [s['id'] for s in semana if s['pend_h'] >= MIN_ANTES],
+            'semana_pend_txt': _horas_txt(sum(s['pend_h'] for s in semana)),
+        }
+
+    @api.model
+    def revision_antes_autorizar(self, dia_ids, horas=False, nota=''):
+        """RH decide cuanto de lo que llego antes de su hora cuenta.
+
+        `horas` = False: todo lo que llego antes (de cada dia); un numero: esas
+        horas (solo para UN dia; 0 = no cuenta nada). La marca no se toca."""
+        self._exigir_grupo()
+        Dia = self.env['ferba.asistencia.dia']
+        dias = Dia.browse([int(i) for i in dia_ids or []]).exists()
+        if not dias:
+            raise UserError('Esos días ya no están. Actualiza la pantalla.')
+        todo = horas is False or horas is None
+        if not todo and len(dias) != 1:
+            raise UserError('Una cantidad de horas se pone día por día.')
+        nota = (nota or '').strip()
+        for d in dias:
+            if self._semana_bloqueada(d):
+                raise UserError('La semana del %s ya está aprobada: reábrela para cambiarlo.'
+                                % _dia_txt(d.fecha))
+        ahora = fields.Datetime.now()
+        por_emp = {}
+        for d in dias.sorted('fecha'):
+            antes = d.horas_antes or 0.0
+            if antes < MIN_ANTES:
+                continue
+            if todo:
+                nuevo = antes
+            else:
+                try:
+                    nuevo = float(horas)
+                except (TypeError, ValueError):
+                    raise UserError('Escribe las horas como 1:10.')
+                if nuevo < 0:
+                    raise UserError('Las horas no pueden ser negativas.')
+                if nuevo > antes + 1.0 / 120:
+                    raise UserError('Llegó %s antes de su hora: no se puede autorizar más que eso.'
+                                    % _horas_txt(antes))
+                nuevo = min(nuevo, antes)
+            if nuevo < MIN_ANTES:
+                nuevo = 0.0
+            previo = min(d.antes_autorizado or 0.0, antes)
+            if abs(previo - nuevo) < 0.001 and (nota or '') == (d.antes_nota or ''):
+                continue
+            d.write({'antes_autorizado': nuevo,
+                     'antes_nota': (nota or False) if nuevo else False,
+                     'antes_por': self.env.user.id if nuevo else False,
+                     'antes_el': ahora if nuevo else False})
+            emp = d.employee_id
+            lineas, fechas = por_emp.setdefault(emp, ([], []))
+            lineas.append('%s: llegó %s antes, %s' % (
+                _dia_txt(d.fecha), _horas_txt(antes),
+                'no cuenta' if not nuevo else
+                'cuenta todo' if nuevo >= antes - 0.001 else 'cuentan %s' % _horas_txt(nuevo)))
+            fechas.append(d.fecha)
+        for emp, (lineas, fechas) in por_emp.items():
+            titulo = 'Llegada antes de su hora revisada por %s' % self.env.user.name
+            if nota:
+                titulo += ' (%s)' % nota
+            self._bitacora(emp, titulo, None, lineas)
+            Dia.generar_periodo(min(fechas), max(fechas), [emp.id])
         return True
 
     # ------------------------------------------------------------------

@@ -22,6 +22,9 @@
                        decoration-success="estado == 'presente'"
                        decoration-info="estado == 'permiso'"/>
                 <field name="horas_esperadas" widget="float_time" sum="Esperadas"/>
+                <field name="horas_checadas" widget="float_time" optional="show" sum="Checadas"/>
+                <field name="horas_antes" widget="float_time" optional="show" sum="Antes de su hora"/>
+                <field name="antes_autorizado" widget="float_time" optional="show" sum="Antes autorizado"/>
                 <field name="horas_trabajadas" widget="float_time" sum="Trabajadas"/>
                 <field name="horas_permiso" widget="float_time" optional="hide" sum="Permiso"/>
                 <field name="diferencia" widget="float_time" optional="show" sum="Diferencia"/>
@@ -51,6 +54,8 @@
                         domain="[('estado', '=', 'presente')]"/>
                 <filter name="permiso" string="Permiso"
                         domain="[('estado', '=', 'permiso')]"/>
+                <filter name="antes" string="Llegó antes de su hora"
+                        domain="[('horas_antes', '>', 0)]"/>
                 <separator/>
                 <filter name="laborable" string="Dia laborable"
                         domain="[('estado', 'not in', ('descanso', 'festivo'))]"/>

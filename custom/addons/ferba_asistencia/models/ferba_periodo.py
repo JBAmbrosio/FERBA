@@ -75,7 +75,7 @@ class FerbaPeriodo(models.Model):
             v = por_emp.setdefault(d.employee_id.id, {
                 'empleado': d.employee_id, 'laborables': 0, 'trabajados': 0,
                 'ausentes': 0, 'incompletos': 0, 'cortas': 0, 'permisos': 0,
-                'h_trab': 0.0, 'h_esp': 0.0})
+                'h_trab': 0.0, 'h_esp': 0.0, 'h_antes': 0.0})
             if d.estado not in ('descanso', 'festivo'):
                 v['laborables'] += 1
             if d.estado == 'presente':
@@ -94,6 +94,8 @@ class FerbaPeriodo(models.Model):
                 v['permisos'] += 1
             v['h_trab'] += d.horas_trabajadas or 0.0
             v['h_esp'] += d.horas_esperadas or 0.0
+            # Llego antes de su hora y RH no lo autorizo: checo, pero no cuenta.
+            v['h_antes'] += d._antes_pendiente()
         filas = list(por_emp.values())
         for v in filas:
             v['extra'] = max(0.0, v['h_trab'] - v['h_esp'])

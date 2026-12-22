@@ -307,6 +307,11 @@
                         </div>
                         <p t-if="s.consulta" class="fr-hint">Es anterior a donde empieza la revisión (se cerró con el Excel): aquí solo se consulta.</p>
                         <p t-elif="bloqueoAprobar" class="fr-hint" t-esc="bloqueoAprobar"/>
+                        <p t-if="s.hay_antes" class="fr-hint">
+                            Las horas cuentan desde la hora de entrada de su horario.
+                            <span class="fr-temprano fr-temprano-pend fr-temprano-linea"><i class="fa fa-clock-o"/> 1:10</span>
+                            = checó antes de su hora y eso no cuenta<t t-if="!s.aprobada and !s.consulta">: clic en el día para autorizarlo o cambiarlo</t>.
+                        </p>
 
                         <div class="fr-card fr-tabla-wrap" t-att-class="{'is-cargando': state.cargandoSemana}">
                             <table t-if="s.filas.length" class="fr-tabla">
@@ -318,13 +323,91 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <tr t-foreach="s.filas" t-as="f" t-key="f.emp_id">
-                                        <td class="fr-td-emp" t-esc="f.empleado"/>
-                                        <td t-foreach="f.celdas" t-as="c" t-key="c_index"
-                                            t-att-class="'fr-c fr-c-' + c.cls" t-att-title="c.title or ''"
-                                            t-on-click="() => this.clicCelda(f, c)" t-esc="c.txt"/>
-                                        <td class="fr-tot" t-esc="f.total"/>
-                                    </tr>
+                                    <t t-foreach="s.filas" t-as="f" t-key="f.emp_id">
+                                        <tr t-att-class="{'is-sel': state.antes and state.antes.emp_id === f.emp_id}">
+                                            <td class="fr-td-emp" t-esc="f.empleado"/>
+                                            <td t-foreach="f.celdas" t-as="c" t-key="c_index"
+                                                t-att-class="'fr-c fr-c-' + c.cls + (c.antes ? ' fr-c-clic' : '') + (c.antes and state.antes and state.antes.dia_id === c.antes.dia_id ? ' is-sel' : '')"
+                                                t-att-title="c.title or ''"
+                                                t-on-click="() => this.clicCelda(f, c)">
+                                                <t t-esc="c.txt"/>
+                                                <span t-if="c.antes" t-att-class="'fr-temprano fr-temprano-' + c.antes.estado">
+                                                    <t t-if="c.antes.estado === 'pend'"><i class="fa fa-clock-o"/> <t t-esc="c.antes.txt"/></t>
+                                                    <t t-elif="c.antes.estado === 'todo'"><i class="fa fa-check"/> <t t-esc="c.antes.txt"/></t>
+                                                    <t t-else=""><i class="fa fa-check"/> <t t-esc="c.antes.aut"/> de <t t-esc="c.antes.txt"/></t>
+                                                </span>
+                                            </td>
+                                            <td class="fr-tot">
+                                                <t t-esc="f.total"/>
+                                                <span t-if="f.antes_pend" class="fr-temprano fr-temprano-pend"
+                                                      title="Checó antes de su hora y no está autorizado: no cuenta en el total">
+                                                    <i class="fa fa-clock-o"/> <t t-esc="f.antes_pend"/>
+                                                </span>
+                                            </td>
+                                        </tr>
+                                        <tr t-if="state.antes and state.antes.emp_id === f.emp_id" class="fr-tr-panel">
+                                            <td t-att-colspan="s.dias.length + 2">
+                                                <t t-set="a" t-value="state.antes"/>
+                                                <div class="fr-panel fr-antes-panel">
+                                                    <div class="fr-antes-cab">
+                                                        <h3>Llegó antes de su hora · <t t-esc="a.fecha_txt"/></h3>
+                                                        <button class="fr-x" title="Cerrar" t-on-click="() => this.cerrarAntes()">×</button>
+                                                    </div>
+                                                    <p>
+                                                        <b t-esc="a.empleado"/> checó a las <b t-esc="a.entrada"/>
+                                                        <t t-if="a.inicio">y su horario empieza a las <b t-esc="a.inicio"/></t>:
+                                                        llegó <b t-esc="a.antes_txt"/> antes.
+                                                    </p>
+                                                    <p class="fr-muted">
+                                                        Ese día cuentan <b t-esc="a.cuentan_txt"/> de <t t-esc="a.checadas_txt"/> checadas.
+                                                        <t t-if="a.por">Autorizó <t t-esc="a.aut_txt"/>: <t t-esc="a.por"/>, <t t-esc="a.el"/><t t-if="a.nota"> (<t t-esc="a.nota"/>)</t>.</t>
+                                                        <t t-else="">Nadie lo ha autorizado.</t>
+                                                    </p>
+                                                    <p class="fr-muted fr-antes-marcas" t-if="a.marcas.length">
+                                                        Marcas: <t t-esc="a.marcas.join(' · ')"/>
+                                                    </p>
+                                                    <t t-if="antesEditable">
+                                                        <div class="fr-panel-linea fr-antes-acc">
+                                                            <span>¿Cuánto cuenta de esas <t t-esc="a.antes_txt"/>?</span>
+                                                            <button class="fr-btn" t-att-class="{'is-on': a.aut_h &lt; 0.017}"
+                                                                    t-att-disabled="state.ocupado['antes' + a.dia_id]"
+                                                                    t-on-click="() => this.antesNada()">Nada</button>
+                                                            <button class="fr-btn" t-att-class="{'is-on': a.aut_h &gt;= a.antes_h - 0.017}"
+                                                                    t-att-disabled="state.ocupado['antes' + a.dia_id]"
+                                                                    t-on-click="() => this.antesTodo()">Todo (<t t-esc="a.antes_txt"/>)</button>
+                                                            <span class="fr-muted">o</span>
+                                                            <input class="fr-texto fr-dur" t-model="a.horas_in" placeholder="1:10"
+                                                                   title="Horas y minutos, por ejemplo 0:30"/>
+                                                            <button class="fr-btn fr-btn-pri"
+                                                                    t-att-disabled="state.ocupado['antes' + a.dia_id]"
+                                                                    t-on-click="() => this.antesGuardar()">Guardar</button>
+                                                        </div>
+                                                        <div class="fr-panel-linea fr-antes-acc">
+                                                            <input class="fr-texto" t-model="a.nota_in"
+                                                                   placeholder="Motivo (opcional): por ejemplo, se lo pidió su jefe"/>
+                                                        </div>
+                                                        <div t-if="antesOtrosDias" class="fr-panel-pie">
+                                                            <span class="fr-muted">
+                                                                Esta semana:
+                                                                <t t-foreach="a.semana" t-as="w" t-key="w.id">
+                                                                    <span class="fr-antes-dia" t-att-class="{'is-este': w.este}">
+                                                                        <t t-esc="w.dia_txt"/>
+                                                                        <t t-if="w.estado === 'pend'"> <i class="fa fa-clock-o"/> <t t-esc="w.antes"/></t>
+                                                                        <t t-else=""> <i class="fa fa-check"/> <t t-esc="w.aut"/></t>
+                                                                    </span>
+                                                                </t>
+                                                            </span>
+                                                            <button class="fr-btn" t-att-disabled="state.ocupado['antes' + a.dia_id]"
+                                                                    t-on-click="() => this.antesSemana()">
+                                                                Autorizar todo lo de la semana (<t t-esc="a.semana_pend_txt"/>)
+                                                            </button>
+                                                        </div>
+                                                    </t>
+                                                    <p t-elif="a.bloqueada or s.aprobada" class="fr-hint">La semana está aprobada: para cambiarlo, reábrela.</p>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </t>
                                 </tbody>
                             </table>
                             <div t-else="" class="fr-muted fr-pad">Todavía no hay nadie que cheque en esta semana.</div>
@@ -337,6 +420,8 @@
                             <span t-if="s.consulta"><i class="fr-c fr-c-aus">–</i> no checó</span>
                             <span><i class="fr-c fr-c-corta">6:10</i> jornada corta</span>
                             <span><i class="fr-c fr-c-off">·</i> descanso</span>
+                            <span t-if="s.hay_antes"><i class="fr-temprano fr-temprano-pend fr-temprano-linea"><i class="fa fa-clock-o"/> 1:10</i> llegó antes de su hora (no cuenta)</span>
+                            <span t-if="s.hay_antes"><i class="fr-temprano fr-temprano-todo fr-temprano-linea"><i class="fa fa-check"/> 1:10</i> autorizado (sí cuenta)</span>
                         </div>
                     </section>
                 </t>

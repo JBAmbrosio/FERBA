@@ -10,9 +10,16 @@ que falta para una lista de nomina correcta.
 
 Se llena con el asistente "Generar periodo" (o se puede automatizar). Las filas
 se reescriben por (empleado, dia): regenerar no duplica.
+
+LLEGAR ANTES NO CUENTA (Jennifer, RH, 22-dic-2026): las horas cuentan desde la
+hora de entrada de su horario. Quien entra a las 8 y checa a las 7 no suma esa
+hora (antes se iba completa a "Extra"). Lo que checo antes de su hora queda a la
+vista (horas_antes) y RH puede autorizarlo todo o una parte por dia
+(antes_autorizado); regenerar no borra esa decision. Las marcas no se tocan.
+Lo que pasa DESPUES de su hora de salida sigue contando.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytz
 
@@ -22,6 +29,35 @@ from .hr_attendance import tz_operacion
 
 # Trabajo menos que esta fraccion de lo esperado (y marco algo) = jornada corta.
 FRACCION_CORTA = 0.75
+# Menos de esto antes de su hora (redondeos del checador) no se muestra ni se descuenta.
+MIN_ANTES = 1.0 / 60
+
+
+def hora_float(h):
+    """8.5 -> time(8, 30)."""
+    minutos = int(round((h or 0.0) * 60))
+    minutos = min(max(minutos, 0), 24 * 60 - 1)
+    return time(minutos // 60, minutos % 60)
+
+
+def inicio_horario(cal, fecha):
+    """Hora (float) en que empieza la jornada de ese calendario ese dia, o None si
+    ese dia no tiene horario (descanso) o el horario es flexible."""
+    if not cal or getattr(cal, 'flexible_hours', False):
+        return None
+    semana = None
+    if getattr(cal, 'two_weeks_calendar', False):
+        try:
+            semana = str(cal.env['resource.calendar.attendance'].get_week_type(fecha))
+        except Exception:  # pragma: no cover - API de semanas alternas cambiante
+            semana = None
+    horas = [l.hour_from for l in cal.attendance_ids
+             if not getattr(l, 'display_type', False)
+             and getattr(l, 'day_period', '') != 'lunch'
+             and not getattr(l, 'duration_based', False)
+             and int(l.dayofweek) == fecha.weekday()
+             and (semana is None or not l.week_type or str(l.week_type) == semana)]
+    return min(horas) if horas else None
 
 
 class FerbaAsistenciaDia(models.Model):
@@ -39,7 +75,17 @@ class FerbaAsistenciaDia(models.Model):
                                  related='employee_id.company_id', store=True)
 
     horas_esperadas = fields.Float(string='Esperadas', digits=(16, 2))
-    horas_trabajadas = fields.Float(string='Trabajadas', digits=(16, 2))
+    horas_checadas = fields.Float(
+        string='Checadas', digits=(16, 2),
+        help='Todo lo que marco el checador ese dia, desde que llego.')
+    horas_antes = fields.Float(
+        string='Antes de su hora', digits=(16, 2),
+        help='De lo checado, lo que fue antes de la hora de entrada de su horario. '
+             'No cuenta, salvo lo que RH autorice.')
+    horas_trabajadas = fields.Float(
+        string='Trabajadas', digits=(16, 2),
+        help='Las que cuentan: lo checado menos lo que fue antes de su hora de '
+             'entrada, mas lo que RH autorizo de eso.')
     horas_permiso = fields.Float(string='Permiso', digits=(16, 2))
     num_marcas = fields.Integer(string='Marcas')
     abierta = fields.Boolean(string='Marca abierta',
@@ -69,10 +115,24 @@ class FerbaAsistenciaDia(models.Model):
     revision_por = fields.Many2one('res.users', string='Revisado por', readonly=True, copy=False)
     revision_el = fields.Datetime(string='Revisado el', readonly=True, copy=False)
 
+    # Cuanto de lo que llego antes de su hora autorizo RH. Igual que revision,
+    # regenerar el periodo NO lo borra. Nunca cuenta mas de lo que de verdad llego
+    # antes (si luego se corrige la marca, se toma el menor).
+    antes_autorizado = fields.Float(string='Antes autorizado', digits=(16, 2), copy=False)
+    antes_nota = fields.Char(string='Motivo (antes de su hora)', copy=False)
+    antes_por = fields.Many2one('res.users', string='Autorizado por', readonly=True, copy=False)
+    antes_el = fields.Datetime(string='Autorizado el', readonly=True, copy=False)
+
     _empleado_dia_unico = models.Constraint(
         'unique(employee_id, fecha)',
         'Ya existe el renglon de ese empleado en ese dia.',
     )
+
+    def _antes_pendiente(self):
+        """Lo que llego antes de su hora y NO se autorizo (no cuenta)."""
+        self.ensure_one()
+        pend = (self.horas_antes or 0.0) - min(self.antes_autorizado or 0.0, self.horas_antes or 0.0)
+        return pend if pend >= MIN_ANTES else 0.0
 
     @api.depends('horas_trabajadas', 'horas_permiso', 'horas_esperadas')
     def _compute_diferencia(self):
@@ -140,16 +200,34 @@ class FerbaAsistenciaDia(models.Model):
             ('check_in', '<', fields.Datetime.to_string(pad_fin)),
         ])
         tz = tz_operacion(self.env)
-        por_emp_dia = {}  # (emp_id, date) -> {'horas':.., 'n':.., 'abierta':bool}
+        # Hora de entrada de su horario, en la zona del checador (como la pantalla:
+        # el calendario de 38 h esta en "UTC" y aun asi sus 8:00 son las de Culiacan).
+        inicios = {}
+
+        def inicio_utc(cal, dia):
+            clave = (cal.id, dia)
+            if clave not in inicios:
+                h = inicio_horario(cal, dia)
+                inicios[clave] = None if h is None else tz.localize(
+                    datetime.combine(dia, hora_float(h))).astimezone(pytz.UTC).replace(tzinfo=None)
+            return inicios[clave]
+
+        por_emp_dia = {}  # (emp_id, date) -> {'horas', 'antes', 'n', 'abierta'}
         for m in marcas:
             emp = m.employee_id
             local = pytz.UTC.localize(m.check_in).astimezone(tz)
             clave = (emp.id, local.date())
-            agg = por_emp_dia.setdefault(clave, {'horas': 0.0, 'n': 0, 'abierta': False})
-            agg['horas'] += m.worked_hours or 0.0
+            agg = por_emp_dia.setdefault(clave, {'horas': 0.0, 'antes': 0.0, 'n': 0, 'abierta': False})
+            horas = m.worked_hours or 0.0
+            agg['horas'] += horas
             agg['n'] += 1
             if not m.check_out or m.ferba_salida_olvidada:
                 agg['abierta'] = True
+            elif horas > 0.0:
+                ini = inicio_utc(emp.resource_calendar_id, local.date())
+                if ini and m.check_in < ini:
+                    antes = (min(m.check_out, ini) - m.check_in).total_seconds() / 3600.0
+                    agg['antes'] += min(max(antes, 0.0), horas)
 
         # --- Permisos aprobados del rango, por (empleado, dia) ---
         permiso_dia = set()  # (emp_id, date) con permiso aprobado que cubre el dia
@@ -196,17 +274,40 @@ class FerbaAsistenciaDia(models.Model):
                               ('fecha', '<=', fecha_fin)]):
             existentes[(r.employee_id.id, r.fecha)] = r
 
+        # Las semanas APROBADAS no se recalculan: lo que se llevo a nomina queda como
+        # se aprobo (tambien si cambia una regla, como la de llegar antes). Para
+        # recalcular una, se reabre.
+        cerrados = self.env['ferba.periodo'].search([
+            ('estado', '=', 'cerrado'),
+            ('fecha_inicio', '<=', fecha_fin), ('fecha_fin', '>=', fecha_inicio)])
+
+        def congelado(emp, dia):
+            return any(p.fecha_inicio <= dia <= p.fecha_fin
+                       and (not p.company_id or p.company_id == emp.company_id)
+                       for p in cerrados)
+
         total = 0
         nuevos = {}
         for emp in empleados:
             cal = emp.resource_calendar_id
             for dia in dias:
+                reg = existentes.get((emp.id, dia))
+                if reg and cerrados and congelado(emp, dia):
+                    total += 1
+                    continue
                 base, esperadas = esperadas_de(cal, dia)
                 agg = por_emp_dia.get((emp.id, dia))
-                trabajadas = agg['horas'] if agg else 0.0
+                checadas = agg['horas'] if agg else 0.0
                 n = agg['n'] if agg else 0
                 abierta = agg['abierta'] if agg else False
                 tiene_permiso = (emp.id, dia) in permiso_dia
+                # Llegar antes solo se descuenta en dia laborable: en descanso o
+                # festivo no hay hora de entrada y todo lo trabajado cuenta.
+                antes = agg['antes'] if (agg and base > 0.0 and esperadas > 0.0) else 0.0
+                if antes < MIN_ANTES:
+                    antes = 0.0
+                autorizado = min(reg.antes_autorizado or 0.0, antes) if reg else 0.0
+                trabajadas = max(0.0, checadas - antes + autorizado)
 
                 if base <= 0.0:
                     estado = 'descanso'
@@ -214,13 +315,13 @@ class FerbaAsistenciaDia(models.Model):
                 elif esperadas <= 0.0:
                     estado = 'festivo'
                     permiso_h = 0.0
-                elif tiene_permiso and trabajadas <= 0.0:
+                elif tiene_permiso and checadas <= 0.0:
                     estado = 'permiso'
                     permiso_h = esperadas
                 elif abierta:
                     estado = 'incompleto'
                     permiso_h = esperadas if tiene_permiso else 0.0
-                elif trabajadas <= 0.0:
+                elif checadas <= 0.0:
                     estado = 'ausente'
                     permiso_h = 0.0
                 elif trabajadas < esperadas * FRACCION_CORTA:
@@ -234,13 +335,14 @@ class FerbaAsistenciaDia(models.Model):
                     'fecha': dia,
                     'employee_id': emp.id,
                     'horas_esperadas': esperadas,
+                    'horas_checadas': checadas,
+                    'horas_antes': antes,
                     'horas_trabajadas': trabajadas,
                     'horas_permiso': permiso_h,
                     'num_marcas': n,
                     'abierta': abierta,
                     'estado': estado,
                 }
-                reg = existentes.get((emp.id, dia))
                 if reg:
                     # La pantalla de revision regenera su ventana en cada carga:
                     # escribir solo lo que cambio la mantiene rapida.
