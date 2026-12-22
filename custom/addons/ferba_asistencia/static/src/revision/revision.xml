@@ -355,7 +355,7 @@
                                                     </div>
                                                     <p>
                                                         <b t-esc="a.empleado"/> checó a las <b t-esc="a.entrada"/>
-                                                        <t t-if="a.inicio">y su horario empieza a las <b t-esc="a.inicio"/></t>:
+                                                        <t t-if="a.inicio"> y su horario empieza a las <b t-esc="a.inicio"/></t>:
                                                         llegó <b t-esc="a.antes_txt"/> antes.
                                                     </p>
                                                     <p class="fr-muted">
