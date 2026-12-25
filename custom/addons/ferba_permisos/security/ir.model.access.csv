@@ -1,0 +1,3 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ferba_permisos_acceso_rh,ferba.permisos.acceso RH,model_ferba_permisos_acceso,hr_holidays.group_hr_holidays_manager,1,0,0,0
+access_ferba_permisos_ajustes_rh,ferba.permisos.ajustes RH,model_ferba_permisos_ajustes,hr_holidays.group_hr_holidays_manager,1,1,1,0

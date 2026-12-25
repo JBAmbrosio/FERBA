@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="hr_leave_type_form_ferba_permisos" model="ir.ui.view">
+        <field name="name">hr.leave.type.form.ferba.permisos</field>
+        <field name="model">hr.leave.type</field>
+        <field name="inherit_id" ref="hr_holidays.edit_holiday_status_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[@name='allocation_validation']/.." position="after">
+                <group>
+                    <group name="ferba_permisos" string="El trabajador lo pide con su NIP">
+                        <field name="ferba_autoservicio"/>
+                        <field name="ferba_nombre_trabajador" invisible="not ferba_autoservicio"
+                               placeholder="Vacío = el nombre del tipo"/>
+                        <field name="ferba_ayuda_trabajador" invisible="not ferba_autoservicio"
+                               placeholder="Ej. Sube la foto de tu incapacidad"/>
+                    </group>
+                </group>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="hr_leave_type_list_ferba_permisos" model="ir.ui.view">
+        <field name="name">hr.leave.type.list.ferba.permisos</field>
+        <field name="model">hr.leave.type</field>
+        <field name="inherit_id" ref="hr_holidays.view_holiday_status_normal_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='requires_allocation']" position="after">
+                <field name="ferba_autoservicio" optional="show"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
