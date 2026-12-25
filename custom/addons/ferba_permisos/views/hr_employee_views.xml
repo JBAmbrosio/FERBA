@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Junto al NIP (pestaña Ajustes): liga personal y bloqueo. Solo Administrador
+         de Ausencias. -->
+    <record id="hr_employee_form_ferba_permisos" model="ir.ui.view">
+        <field name="name">hr.employee.form.ferba.permisos</field>
+        <field name="model">hr.employee</field>
+        <field name="inherit_id" ref="hr.view_employee_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='pin']" position="after">
+                <label for="ferba_permisos_liga" string="Vacaciones y permisos" groups="hr_holidays.group_hr_holidays_manager"/>
+                <div class="o_row" groups="hr_holidays.group_hr_holidays_manager">
+                    <field name="ferba_permisos_liga" widget="CopyClipboardChar" invisible="not ferba_permisos_liga"/>
+                    <span invisible="ferba_permisos_liga" class="text-muted">Sin liga personal (solo entra desde la oficina)</span>
+                </div>
+                <div colspan="2" class="d-flex gap-2 mb-2" groups="hr_holidays.group_hr_holidays_manager">
+                    <button name="action_ferba_permisos_generar_liga" type="object" class="btn btn-sm btn-secondary"
+                            string="Generar liga personal" invisible="ferba_permisos_liga"/>
+                    <button name="action_ferba_permisos_generar_liga" type="object" class="btn btn-sm btn-secondary"
+                            string="Cambiar liga" invisible="not ferba_permisos_liga"
+                            confirm="La liga actual dejara de servir. ¿Continuar?"/>
+                    <button name="action_ferba_permisos_quitar_liga" type="object" class="btn btn-sm btn-link"
+                            string="Quitar liga" invisible="not ferba_permisos_liga"/>
+                </div>
+                <field name="ferba_permisos_bloqueado_hasta" invisible="not ferba_permisos_bloqueado_hasta"
+                       groups="hr_holidays.group_hr_holidays_manager"/>
+                <button name="action_ferba_permisos_desbloquear" type="object" class="btn btn-sm btn-warning"
+                        string="Desbloquear" colspan="2" invisible="not ferba_permisos_bloqueado_hasta"
+                        groups="hr_holidays.group_hr_holidays_manager"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

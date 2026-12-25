@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ferba_permisos_ajustes_form" model="ir.ui.view">
+        <field name="name">ferba.permisos.ajustes.form</field>
+        <field name="model">ferba.permisos.ajustes</field>
+        <field name="arch" type="xml">
+            <form string="Pedir con NIP">
+                <header>
+                    <button name="action_guardar" type="object" string="Guardar" class="btn-primary"/>
+                </header>
+                <sheet>
+                    <div class="alert alert-info" role="alert">
+                        El trabajador entra a <b><field name="url_pagina" class="oe_inline" readonly="1"/></b>
+                        con su nombre y su NIP (el del checador). Lo que pide llega a Ausencias para aprobar.
+                    </div>
+                    <group string="Que se puede pedir">
+                        <field name="tipo_ids" widget="many2many_tags" readonly="1"
+                               placeholder="Ninguno: marca &quot;Se pide con NIP&quot; en Configuración &gt; Tipos de tiempo personal"/>
+                    </group>
+                    <group string="Desde dónde se entra">
+                        <group>
+                            <field name="redes" placeholder="Ej. 187.0.0.1 (una por renglon o separadas por coma)"/>
+                            <field name="redes_no_entendidas" invisible="not redes_no_entendidas" decoration-danger="1"/>
+                            <field name="ip_actual"/>
+                            <button name="action_usar_ip_actual" type="object" string="Agregar la IP de esta computadora"
+                                    class="btn-secondary" colspan="2"/>
+                        </group>
+                        <group>
+                            <field name="abierta"/>
+                            <div colspan="2" class="text-muted small">
+                                La liga personal de cada trabajador (en su ficha, pestaña Ajustes) entra
+                                desde cualquier red y también pide el NIP.
+                            </div>
+                        </group>
+                    </group>
+                    <group string="Seguridad">
+                        <group>
+                            <field name="intentos"/>
+                            <field name="minutos_bloqueo"/>
+                            <field name="intentos_ip"/>
+                        </group>
+                        <group>
+                            <field name="minutos_sesion"/>
+                            <field name="dias_atras"/>
+                            <field name="empresa_ids" widget="many2many_tags" groups="base.group_multi_company"
+                                   placeholder="Todas"/>
+                            <field name="avisar_ids" widget="many2many_tags"
+                                   placeholder="Los responsables de los tipos"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_ferba_permisos_ajustes" model="ir.actions.act_window">
+        <field name="name">Pedir con NIP</field>
+        <field name="res_model">ferba.permisos.ajustes</field>
+        <field name="view_mode">form</field>
+        <field name="target">current</field>
+        <field name="view_id" ref="ferba_permisos_ajustes_form"/>
+    </record>
+</odoo>

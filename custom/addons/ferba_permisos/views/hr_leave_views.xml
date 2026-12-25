@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Formulario: desde donde se pidió y el mensaje que leera el trabajador. -->
+    <record id="hr_leave_form_ferba_permisos" model="ir.ui.view">
+        <field name="name">hr.leave.form.ferba.permisos</field>
+        <field name="model">hr.leave</field>
+        <field name="inherit_id" ref="hr_holidays.hr_leave_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='supported_attachment_ids']/.." position="after">
+                <group name="ferba_permisos" invisible="not ferba_origen">
+                    <field name="ferba_origen" widget="badge" decoration-info="1"/>
+                    <field name="ferba_origen_detalle"/>
+                    <field name="ferba_mensaje_trabajador" placeholder="Lo lee el trabajador en su página (por ejemplo, por qué se rechazó)"/>
+                </group>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Lista de Ausencias: columna "Pedida desde". -->
+    <record id="hr_leave_list_ferba_permisos" model="ir.ui.view">
+        <field name="name">hr.leave.list.ferba.permisos</field>
+        <field name="model">hr.leave</field>
+        <field name="inherit_id" ref="hr_holidays.hr_leave_view_tree"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='duration_display']" position="after">
+                <field name="ferba_origen" widget="badge" decoration-info="1" optional="show"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Buscador: filtro y agrupar por origen. -->
+    <record id="hr_leave_search_ferba_permisos" model="ir.ui.view">
+        <field name="name">hr.leave.search.ferba.permisos</field>
+        <field name="model">hr.leave</field>
+        <field name="inherit_id" ref="hr_holidays.view_hr_holidays_filter"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='refused_leaves']" position="after">
+                <separator/>
+                <filter name="ferba_con_nip" string="Pedidas con NIP" domain="[('ferba_origen', '!=', False)]"/>
+            </xpath>
+            <xpath expr="//filter[@name='group_state']" position="after">
+                <filter name="ferba_group_origen" string="Pedida desde" context="{'group_by': 'ferba_origen'}"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

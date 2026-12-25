@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Pagina propia (sin el layout del sitio web): se ve igual en una computadora
+         de la oficina y, en la fase 2, dentro de la tableta. Sin consultas aquí:
+         todo llega ya calculado del servicio. -->
+    <template id="layout" name="Vacaciones y permisos: base">
+        &lt;!DOCTYPE html&gt;
+        <html lang="es">
+            <head>
+                <meta charset="utf-8"/>
+                <meta name="viewport" content="width=device-width, initial-scale=1"/>
+                <meta name="robots" content="noindex, nofollow"/>
+                <title>FERBA · Vacaciones y permisos</title>
+                <link rel="icon" href="/web/static/img/favicon.ico"/>
+                <link rel="stylesheet" t-attf-href="/ferba_permisos/static/src/permisos.css?v={{ version }}"/>
+            </head>
+            <body t-att-data-minutos="minutos_sesion if sesion_activa else None">
+                <main class="fp">
+                    <t t-out="0"/>
+                </main>
+                <form t-if="sesion_activa" id="fp-salir" action="/permisos/salir" method="post" class="fp-oculto">
+                    <input type="hidden" name="csrf_token" t-att-value="csrf"/>
+                    <input type="hidden" name="motivo" value="inactividad"/>
+                </form>
+                <script t-attf-src="/ferba_permisos/static/src/permisos.js?v={{ version }}"/>
+            </body>
+        </html>
+    </template>
+
+    <template id="marca" name="Vacaciones y permisos: marca">
+        <div class="fp-marca">
+            <span class="fp-logo">FERBA</span>
+            <span class="fp-titulo">Vacaciones y permisos</span>
+        </div>
+    </template>
+
+    <template id="avisos" name="Vacaciones y permisos: avisos">
+        <div t-if="aviso" t-attf-class="fp-aviso fp-aviso-{{ aviso.get('tipo') or 'info' }}" role="status">
+            <t t-out="aviso.get('texto')"/>
+        </div>
+        <div t-if="error" class="fp-aviso fp-aviso-error" role="alert"><t t-out="error"/></div>
+    </template>
+
+    <template id="cabeza" name="Vacaciones y permisos: cabeza con sesión">
+        <header class="fp-cabeza">
+            <t t-call="ferba_permisos.marca"/>
+            <div class="fp-persona">
+                <span class="fp-iniciales" t-out="iniciales"/>
+                <span class="fp-nombre" t-out="empleado.name"/>
+                <form action="/permisos/salir" method="post">
+                    <input type="hidden" name="csrf_token" t-att-value="csrf"/>
+                    <button type="submit" class="fp-boton fp-boton-claro">Salir</button>
+                </form>
+            </div>
+        </header>
+    </template>
+
+    <!-- ============================== Entrar ============================== -->
+    <template id="pagina_entrar" name="Vacaciones y permisos: entrar">
+        <t t-call="ferba_permisos.layout">
+            <t t-set="sesion_activa" t-value="False"/>
+            <section class="fp-tarjeta fp-entrar">
+                <t t-call="ferba_permisos.marca"/>
+                <t t-call="ferba_permisos.avisos"/>
+                <form action="/permisos/entrar" method="post" autocomplete="off" id="fp-form-entrar">
+                    <input type="hidden" name="csrf_token" t-att-value="csrf"/>
+                    <t t-if="emp_liga">
+                        <input type="hidden" name="liga" t-att-value="token"/>
+                        <p class="fp-hola">Hola, <b t-out="emp_liga.name"/></p>
+                    </t>
+                    <t t-else="">
+                        <label for="fp-nombre" class="fp-etiqueta">Tu nombre</label>
+                        <div class="fp-buscador">
+                            <input id="fp-nombre" type="text" class="fp-campo" placeholder="Escribe las primeras letras"
+                                   autocomplete="off" spellcheck="false" autofocus="autofocus"/>
+                            <ul id="fp-sugerencias" class="fp-sugerencias" role="listbox" hidden="hidden"/>
+                        </div>
+                        <input type="hidden" name="empleado" id="fp-empleado"/>
+                        <noscript><p class="fp-aviso fp-aviso-error">Activa JavaScript en el navegador para buscar tu nombre.</p></noscript>
+                    </t>
+                    <label for="fp-nip" class="fp-etiqueta">Tu NIP</label>
+                    <input id="fp-nip" name="nip" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8"
+                           class="fp-campo fp-nip" autocomplete="off" required="required"
+                           t-att-autofocus="'autofocus' if emp_liga else None"/>
+                    <button type="submit" class="fp-boton fp-boton-principal fp-ancho" id="fp-entrar">Entrar</button>
+                </form>
+                <p class="fp-nota">Es el mismo NIP del checador. Se cierra sola si no la usas en
+                    <t t-out="minutos_sesion"/> minutos. El navegador no guarda tu NIP.</p>
+            </section>
+        </t>
+    </template>
+
+    <template id="pagina_fuera_de_red" name="Vacaciones y permisos: fuera de la oficina">
+        <t t-call="ferba_permisos.layout">
+            <t t-set="sesion_activa" t-value="False"/>
+            <section class="fp-tarjeta fp-entrar">
+                <t t-call="ferba_permisos.marca"/>
+                <h1 class="fp-h1">Solo desde la oficina</h1>
+                <p>Esta página abre desde la red de la oficina.</p>
+                <p>Si necesitas pedir vacaciones o un permiso desde tu casa o tu celular, pide a
+                    Recursos Humanos tu <b>liga personal</b>.</p>
+            </section>
+        </t>
+    </template>
+
+    <template id="pagina_mensaje" name="Vacaciones y permisos: mensaje">
+        <t t-call="ferba_permisos.layout">
+            <t t-set="sesion_activa" t-value="False"/>
+            <section class="fp-tarjeta fp-entrar">
+                <t t-call="ferba_permisos.marca"/>
+                <h1 class="fp-h1" t-out="titulo"/>
+                <p t-out="texto"/>
+            </section>
+        </t>
+    </template>
+
+    <!-- ============================== Inicio ============================== -->
+    <template id="pagina_inicio" name="Vacaciones y permisos: inicio">
+        <t t-call="ferba_permisos.layout">
+            <t t-set="sesion_activa" t-value="True"/>
+            <t t-call="ferba_permisos.cabeza"/>
+            <t t-call="ferba_permisos.avisos"/>
+
+            <section class="fp-saldos" t-if="hay_saldos">
+                <t t-foreach="tipos" t-as="tp">
+                    <div class="fp-saldo" t-if="tp['requiere_saldo']">
+                        <div class="fp-saldo-titulo" t-out="tp['nombre']"/>
+                        <t t-if="tp['saldo']['tiene']">
+                            <div class="fp-saldo-numero" t-out="tp['saldo']['disponible_txt']"/>
+                            <div class="fp-saldo-detalle">disponibles · te tocan <t t-out="tp['saldo']['total_txt']"/>,
+                                usaste <t t-out="tp['saldo']['usado_txt']"/><t t-if="tp['saldo']['por_aprobar']">,
+                                por aprobar <t t-out="tp['saldo']['por_aprobar_txt']"/></t></div>
+                        </t>
+                        <div class="fp-saldo-detalle" t-else="">Aún no tienes días cargados. Pregunta a Recursos Humanos.</div>
+                    </div>
+                </t>
+            </section>
+
+            <div class="fp-acciones">
+                <a t-if="tipos" href="/permisos/nueva" class="fp-boton fp-boton-principal">Pedir vacaciones o permiso</a>
+                <p t-else="" class="fp-nota">Todavía no hay nada que se pueda pedir desde aquí. Pregunta a Recursos Humanos.</p>
+            </div>
+
+            <section class="fp-tarjeta">
+                <h2 class="fp-h2">Mis solicitudes</h2>
+                <p t-if="not solicitudes" class="fp-nota">Aún no tienes solicitudes.</p>
+                <ul class="fp-lista" t-else="">
+                    <li t-foreach="solicitudes" t-as="s" class="fp-fila">
+                        <div class="fp-fila-texto">
+                            <div class="fp-fila-tipo"><t t-out="s['tipo']"/> · <span class="fp-gris" t-out="s['duracion']"/></div>
+                            <div class="fp-gris" t-out="s['cuando']"/>
+                            <div t-if="s['mensaje']" class="fp-mensaje-rh"><b>Recursos Humanos:</b> <t t-out="s['mensaje']"/></div>
+                        </div>
+                        <div class="fp-fila-lado">
+                            <span t-attf-class="fp-estado fp-estado-{{ s['estado'] }}" t-out="s['estado_txt']"/>
+                            <form t-if="s['puede_cancelar']" t-attf-action="/permisos/cancelar/{{ s['id'] }}" method="post"
+                                  class="fp-cancelar" data-confirmar="¿Cancelar esta solicitud?">
+                                <input type="hidden" name="csrf_token" t-att-value="csrf"/>
+                                <button type="submit" class="fp-enlace">Cancelar</button>
+                            </form>
+                        </div>
+                    </li>
+                </ul>
+            </section>
+        </t>
+    </template>
+
+    <!-- =========================== Nueva solicitud =========================== -->
+    <template id="pagina_nueva" name="Vacaciones y permisos: nueva solicitud">
+        <t t-call="ferba_permisos.layout">
+            <t t-set="sesion_activa" t-value="True"/>
+            <t t-call="ferba_permisos.cabeza"/>
+            <t t-call="ferba_permisos.avisos"/>
+            <form class="fp-tarjeta" id="fp-form-nueva" action="/permisos/nueva" method="post"
+                  enctype="multipart/form-data" autocomplete="off" t-att-data-max-mb="max_mb">
+                <input type="hidden" name="csrf_token" t-att-value="csrf"/>
+                <h2 class="fp-h2">¿Qué vas a pedir?</h2>
+                <div class="fp-tipos">
+                    <label t-foreach="tipos" t-as="tp" class="fp-tipo">
+                        <input type="radio" name="tipo" t-att-value="tp['id']" required="required"
+                               t-att-data-unidad="tp['unidad']" t-att-data-documento="'1' if tp['documento'] else '0'"
+                               t-att-checked="'checked' if tp['id'] == tipo_elegido else None"/>
+                        <span class="fp-tipo-caja">
+                            <span class="fp-tipo-nombre" t-out="tp['nombre']"/>
+                            <span t-if="tp['saldo'] and tp['saldo']['tiene']" class="fp-gris">Tienes <t t-out="tp['saldo']['disponible_txt']"/></span>
+                            <span t-if="tp['ayuda']" class="fp-gris" t-out="tp['ayuda']"/>
+                        </span>
+                    </label>
+                </div>
+
+                <div class="fp-renglon" data-ver="day half_day">
+                    <label class="fp-col"><span class="fp-etiqueta">Desde</span>
+                        <input type="date" name="desde" class="fp-campo" t-att-value="valores.get('desde')"/></label>
+                    <label class="fp-col"><span class="fp-etiqueta">Hasta</span>
+                        <input type="date" name="hasta" class="fp-campo" t-att-value="valores.get('hasta')"/></label>
+                </div>
+                <div class="fp-renglon" data-ver="half_day">
+                    <label class="fp-col"><span class="fp-etiqueta">¿Todo el día?</span>
+                        <select name="periodo" class="fp-campo">
+                            <option value="dia" t-att-selected="'selected' if valores.get('periodo') in (None, '', 'dia') else None">Día completo</option>
+                            <option value="am" t-att-selected="'selected' if valores.get('periodo') == 'am' else None">Solo la mañana (un día)</option>
+                            <option value="pm" t-att-selected="'selected' if valores.get('periodo') == 'pm' else None">Solo la tarde (un día)</option>
+                        </select></label>
+                </div>
+                <div class="fp-renglon" data-ver="hour">
+                    <label class="fp-col"><span class="fp-etiqueta">Día</span>
+                        <input type="date" name="desde" class="fp-campo" t-att-value="valores.get('desde')"/></label>
+                    <label class="fp-col"><span class="fp-etiqueta">De</span>
+                        <input type="time" name="hora_desde" step="900" class="fp-campo" t-att-value="valores.get('hora_desde')"/></label>
+                    <label class="fp-col"><span class="fp-etiqueta">A</span>
+                        <input type="time" name="hora_hasta" step="900" class="fp-campo" t-att-value="valores.get('hora_hasta')"/></label>
+                </div>
+
+                <div id="fp-calculo" class="fp-calculo" hidden="hidden" aria-live="polite"/>
+
+                <label class="fp-bloque"><span class="fp-etiqueta">Motivo (opcional)</span>
+                    <textarea name="motivo" class="fp-campo" rows="3" maxlength="500"
+                              placeholder="Lo lee Recursos Humanos"><t t-out="valores.get('motivo') or ''"/></textarea></label>
+
+                <label class="fp-bloque" data-ver-documento="1"><span class="fp-etiqueta">Documento (opcional): foto o PDF, hasta 3, <t t-out="max_mb"/> MB cada uno</span>
+                    <input type="file" name="documentos" class="fp-campo" multiple="multiple"
+                           accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"/></label>
+
+                <div class="fp-acciones fp-acciones-pie">
+                    <a href="/permisos" class="fp-boton fp-boton-claro">Regresar</a>
+                    <button type="submit" class="fp-boton fp-boton-principal" id="fp-mandar">Mandar a Recursos Humanos</button>
+                </div>
+            </form>
+        </t>
+    </template>
+</odoo>

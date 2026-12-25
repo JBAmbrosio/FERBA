@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- La bitácora se lee solo de las empresas activas. Las filas sin empleado
+         (nombre o liga no validos) no tienen empresa y se ven en todas. -->
+    <record id="rule_ferba_permisos_acceso_empresa" model="ir.rule">
+        <field name="name">Accesos con NIP: solo de mis empresas</field>
+        <field name="model_id" ref="model_ferba_permisos_acceso"/>
+        <field name="domain_force">['|', ('company_id', '=', False), ('company_id', 'in', company_ids)]</field>
+    </record>
+</odoo>

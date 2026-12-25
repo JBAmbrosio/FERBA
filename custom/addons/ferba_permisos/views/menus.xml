@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_ferba_permisos_ajustes"
+              name="Pedir con NIP"
+              parent="hr_holidays.menu_hr_holidays_configuration"
+              action="action_ferba_permisos_ajustes"
+              groups="hr_holidays.group_hr_holidays_manager"
+              sequence="20"/>
+    <menuitem id="menu_ferba_permisos_acceso"
+              name="Bitácora de accesos con NIP"
+              parent="hr_holidays.menu_hr_holidays_configuration"
+              action="action_ferba_permisos_acceso"
+              groups="hr_holidays.group_hr_holidays_manager"
+              sequence="21"/>
+</odoo>
