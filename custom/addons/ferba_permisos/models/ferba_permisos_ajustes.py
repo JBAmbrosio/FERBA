@@ -47,6 +47,11 @@ class FerbaPermisosAjustes(models.TransientModel):
     tipo_ids = fields.Many2many(
         'hr.leave.type', string='Tipos que se piden con NIP', readonly=True)
 
+    def _compute_display_name(self):
+        # Es un asistente: sin esto el título y la ruta muestran "ferba.permisos.ajustes,1".
+        for rec in self:
+            rec.display_name = 'Pedir con NIP'
+
     @api.model
     def default_get(self, fields_list):
         vals = super().default_get(fields_list)
@@ -114,8 +119,12 @@ class FerbaPermisosAjustes(models.TransientModel):
         return self._reabrir(guardar=False)
 
     def _reabrir(self, guardar=True):
+        """Vuelve a abrir la pantalla en el mismo lugar. Guardado: con los valores recién
+        leídos. Sin guardar: el mismo asistente, con lo que se lleva escrito.
+        target 'main' reemplaza la ruta en lugar de apilar otra pantalla igual cada vez."""
         accion = self.env['ir.actions.actions']._for_xml_id(
             'ferba_permisos.action_ferba_permisos_ajustes')
+        accion['target'] = 'main'
         if not guardar:
             accion['res_id'] = self.id
         return accion
