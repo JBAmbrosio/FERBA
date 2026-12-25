@@ -67,11 +67,18 @@ class FerbaPermisos(http.Controller):
         return SesionTrabajador(request)
 
     def _empleado(self, cfg):
-        """(empleado, datos de sesion) del trabajador con sesion viva, o (vacio, None)."""
+        """(empleado, datos de sesion) del trabajador con sesion viva, o (vacio, None).
+
+        La sesion se cierra si la persona ya no puede entrar o si la puerta por la que
+        entro (su liga, o la red de la oficina) ya no esta abierta para esta peticion.
+        """
         datos = self._sesion().vigente(cfg.minutos_sesion)
         if not datos:
             return request.env['hr.employee'], None
-        emp = self._portal()._empleado_vigente(datos['emp'], cfg)
+        portal = self._portal()
+        emp = portal._empleado_vigente(datos['emp'], cfg)
+        if emp and not portal._puerta_vigente(emp, datos.get('liga'), self._ip(), cfg):
+            emp = emp.browse()
         if not emp:
             self._sesion().cerrar()
             return emp, None

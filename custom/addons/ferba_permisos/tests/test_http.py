@@ -149,6 +149,40 @@ class TestHttp(HttpCase):
         self.assertIn('Mis solicitudes', self.get('/permisos').text)
         self.assertEqual(self.get('/permisos/l/otra-liga-que-no-existe-000000').status_code, 404)
 
+    def test_sesion_de_la_oficina_se_cierra_fuera_de_la_red(self):
+        self.assertEqual(self.entrar().status_code, 303)
+        self.assertIn('Mis solicitudes', self.get('/permisos').text)
+        config.guardar(self.env, {'redes': '10.9.9.0/24'})
+        r = self.get('/permisos')
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn('Mis solicitudes', r.text)
+        self.assertEqual(self.get('/permisos/nueva').status_code, 303)
+        config.guardar(self.env, {'redes': '127.0.0.1'})
+        self.assertIn('Tu NIP', self.get('/permisos').text, 'la sesion quedo cerrada, no en pausa')
+
+    def test_liga_quitada_cierra_la_sesion(self):
+        config.guardar(self.env, {'redes': '10.9.9.0/24'})
+        token = 'liga-que-se-quita-0123456789ab'
+        self.emp.sudo().ferba_permisos_token = token
+        pagina = self.get('/permisos/l/%s' % token)
+        self.assertEqual(self.post('/permisos/entrar', {'nip': NIP, 'liga': token}, pagina.text).status_code, 303)
+        self.assertIn('Mis solicitudes', self.get('/permisos').text)
+        self.emp.sudo().ferba_permisos_token = False
+        r = self.get('/permisos')
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn('Mis solicitudes', r.text)
+        self.assertEqual(self.get('/permisos/l/%s' % token).status_code, 404)
+
+    def test_bloqueo_desde_la_pagina_lo_avisa_odoobot(self):
+        for _ in range(4):
+            self.assertEqual(self.entrar(nip='0000').status_code, 401)
+        r = self.entrar(nip='0000')
+        self.assertIn('Intenta en 15 minutos', r.text)
+        nota = self.emp.message_ids.filtered(lambda m: 'NIP incorrectos seguidos' in (m.body or ''))
+        self.assertEqual(len(nota), 1)
+        self.assertEqual(nota.author_id, self.env.ref('base.partner_root'),
+                         'la pagina no tiene usuario: firma OdooBot, no "Public user"')
+
     def test_otra_persona_no_ve_nada_sin_sesion(self):
         self.assertEqual(self.get('/permisos/calcular').status_code, 405)
         pagina = self.get('/permisos')

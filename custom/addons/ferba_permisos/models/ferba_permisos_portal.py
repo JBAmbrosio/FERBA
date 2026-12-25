@@ -112,6 +112,17 @@ class FerbaPermisosPortal(models.AbstractModel):
             [('ferba_permisos_token', '=', token)], limit=1)
         return emp if self._es_elegible(emp) else self.env['hr.employee']
 
+    def _puerta_vigente(self, emp, token_liga, ip, cfg=None):
+        """La puerta por la que entro la sesion sigue abierta en esta peticion.
+
+        Con liga: la liga sigue siendo la de esa persona (RH no la quito ni la cambio).
+        Sin liga: la peticion sigue viniendo de una red permitida. La regla de la
+        puerta rige tambien adentro, no solo al escribir el NIP.
+        """
+        if token_liga:
+            return self._por_liga(token_liga) == emp
+        return self._red_permitida(ip, cfg)
+
     def _buscar(self, texto, limite=8):
         palabras = [p for p in (texto or '').split() if p]
         if len(''.join(palabras)) < 3:

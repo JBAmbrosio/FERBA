@@ -71,6 +71,7 @@ class TestAcceso(ComunPermisos):
             self.assertIn('Te queda%s %d intento' % ('' if 5 - i == 1 else 'n', 5 - i), r.mensaje)
         r = self.entrar(nip='0000')
         self.assertIn('se bloqueó', r.mensaje)
+        self.assertIn('Intenta en 15 minutos', r.mensaje, 'el bloqueo configurado, no uno de mas')
         bloqueo = self.ultimo()
         self.assertTrue(bloqueo.bloquea)
         self.assertEqual(self.Acceso._bloqueado_hasta(self.emp), bloqueo.bloqueado_hasta)
@@ -82,6 +83,10 @@ class TestAcceso(ComunPermisos):
         nota = self.emp.message_ids.filtered(lambda m: 'NIP incorrectos seguidos' in (m.body or ''))
         self.assertTrue(nota)
         self.assertIn(self.rh.partner_id, nota[0].partner_ids)
+        with freeze_time(bloqueo.bloqueado_hasta - timedelta(seconds=59)):
+            self.assertIn('Intenta en 1 minuto o', self.entrar().mensaje)
+        with freeze_time(bloqueo.bloqueado_hasta - timedelta(minutes=14, seconds=1)):
+            self.assertIn('Intenta en 15 minutos', self.entrar().mensaje)
         with freeze_time(bloqueo.bloqueado_hasta + timedelta(seconds=1)):
             self.assertTrue(self.entrar().ok)
 

@@ -206,6 +206,20 @@ class TestPortal(ComunPermisos):
         self.assertEqual(filas[0]['cuando'], 'el martes 19 de enero')
         self.assertTrue(filas[0]['puede_cancelar'])
 
+    # ------------------------------------------------------------ puerta
+    def test_puerta_vigente(self):
+        dentro, fuera = '10.20.30.40', '200.1.1.1'
+        self.assertTrue(self.Portal._puerta_vigente(self.emp, None, dentro))
+        self.assertFalse(self.Portal._puerta_vigente(self.emp, None, fuera))
+        token = 'liga-puerta-0123456789abcdef'
+        self.emp.ferba_permisos_token = token
+        self.assertTrue(self.Portal._puerta_vigente(self.emp, token, fuera), 'la liga entra desde fuera')
+        self.assertFalse(self.Portal._puerta_vigente(self.emp_utc, token, fuera), 'liga ajena')
+        self.emp.ferba_permisos_token = 'liga-nueva-0123456789abcdefgh'
+        self.assertFalse(self.Portal._puerta_vigente(self.emp, token, fuera), 'RH cambio la liga')
+        self.emp.ferba_permisos_token = False
+        self.assertFalse(self.Portal._puerta_vigente(self.emp, token, dentro), 'RH quito la liga')
+
     # ------------------------------------------------------------ buscar
     def test_buscar(self):
         nombres = [r['nombre'] for r in self.Portal._buscar('rosa prue')]

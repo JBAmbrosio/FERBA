@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Vacaciones y permisos con NIP',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.0.1',
     'summary': 'El trabajador pide vacaciones y permisos con su NIP desde una liga de '
                'Odoo, sin usuario; Recursos Humanos aprueba en Ausencias.',
     'description': """

@@ -6,6 +6,7 @@ servidor). El bloqueo NO se guarda en contadores: se calcula de la bitácora, as
 no hay nada que se desincronice.
 """
 import hmac
+import math
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -183,19 +184,22 @@ class FerbaPermisosAcceso(models.Model):
 
     @staticmethod
     def _msg_bloqueado(hasta, ahora):
-        minutos = max(1, int((hasta - ahora).total_seconds() // 60) + 1)
+        # Minutos que faltan redondeados hacia arriba: 15:00 son 15, 14:01 tambien 15.
+        minutos = max(1, math.ceil((hasta - ahora).total_seconds() / 60))
         return ('Por seguridad se bloqueó la entrada con tu nombre. Intenta en %d minuto%s o '
                 'avisa a Recursos Humanos.' % (minutos, '' if minutos == 1 else 's'))
 
     def _avisar_bloqueo(self, emp, acceso, fallos, cfg):
-        usuarios = self.env['ferba.permisos.portal']._responsables(emp, cfg)
+        portal = self.env['ferba.permisos.portal']
+        usuarios = portal._responsables(emp, cfg)
         cuerpo = Markup(
             'Vacaciones y permisos: <b>%s NIP incorrectos seguidos</b> con el nombre de este '
             'trabajador (desde %s, IP %s). Queda bloqueado %s minutos. Si no fue él, revisa la '
             'bitácora de accesos; para desbloquearlo antes usa "Desbloquear" en la pestaña Ajustes.'
         ) % (fallos, dict(CANALES).get(acceso.canal), acceso.ip or '?', cfg.minutos_bloqueo)
-        emp.sudo().message_post(body=cuerpo, partner_ids=usuarios.partner_id.ids,
-                                subtype_xmlid='mail.mt_note')
+        # Lo firma OdooBot, como la nota de la solicitud: la pagina no tiene usuario.
+        emp.with_env(portal._entorno(emp)).message_post(
+            body=cuerpo, partner_ids=usuarios.partner_id.ids, subtype_xmlid='mail.mt_note')
 
     @api.model
     def _desbloquear(self, emp):
