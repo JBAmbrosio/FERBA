@@ -42,6 +42,14 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- Vacaciones y permisos (pagina de Odoo). No se recrea al girar: su entrada
+             sirve una sola vez y no habria con que volver a abrirla. -->
+        <activity
+            android:name=".PermisosActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode|density"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Si IT deja la app como duena del equipo (por cable, una vez), la
              tableta queda fija en el checador y no se puede salir a otras apps. -->
         <receiver

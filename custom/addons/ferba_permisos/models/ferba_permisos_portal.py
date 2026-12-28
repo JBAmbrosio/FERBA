@@ -37,6 +37,8 @@ ESTADOS = {
 }
 CANCELABLES = ('confirm', 'validate1')
 ORIGEN_TXT = {'computadora': 'la computadora', 'tableta': 'la tableta'}
+# En un equipo registrado (la tableta) no se suben archivos: no hay de donde tomarlos.
+AVISO_SIN_DOCUMENTOS = 'Si tienes un comprobante, entrégaselo a Recursos Humanos.'
 _HORA = re.compile(r'^([01]?\d|2[0-3]):([0-5]\d)$')
 
 
@@ -112,13 +114,25 @@ class FerbaPermisosPortal(models.AbstractModel):
             [('ferba_permisos_token', '=', token)], limit=1)
         return emp if self._es_elegible(emp) else self.env['hr.employee']
 
-    def _puerta_vigente(self, emp, token_liga, ip, cfg=None):
+    def _equipo_vigente(self, equipo_id):
+        """Nombre del equipo registrado `equipo_id` si sigue autorizado, o ''.
+
+        Un equipo registrado es, por ejemplo, una tableta del checador: el modulo que
+        los registra (ferba_permisos_checador) sobrescribe este metodo. Sin el, ningun
+        equipo esta autorizado y una sesion abierta desde uno se cierra.
+        """
+        return ''
+
+    def _puerta_vigente(self, emp, token_liga, ip, cfg=None, equipo_id=None):
         """La puerta por la que entro la sesion sigue abierta en esta peticion.
 
+        Desde un equipo registrado: ese equipo sigue autorizado (no lo revocaron).
         Con liga: la liga sigue siendo la de esa persona (RH no la quito ni la cambio).
-        Sin liga: la peticion sigue viniendo de una red permitida. La regla de la
-        puerta rige tambien adentro, no solo al escribir el NIP.
+        Si no: la peticion sigue viniendo de una red permitida. La regla de la puerta
+        rige tambien adentro, no solo al escribir el NIP.
         """
+        if equipo_id:
+            return bool(self._equipo_vigente(equipo_id))
         if token_liga:
             return self._por_liga(token_liga) == emp
         return self._red_permitida(ip, cfg)
@@ -148,12 +162,17 @@ class FerbaPermisosPortal(models.AbstractModel):
     # ------------------------------------------------------------------
     # Lectura
     # ------------------------------------------------------------------
-    def _tipos_rs(self, emp):
-        return self.env['hr.leave.type'].sudo().search([
+    def _dominio_tipos(self, empresa):
+        """Tipos que se piden con NIP en `empresa` (los suyos y los de todas)."""
+        return [
             ('ferba_autoservicio', '=', True),
             ('leave_validation_type', '!=', 'no_validation'),
-            '|', ('company_id', '=', False), ('company_id', '=', emp.company_id.id),
-        ], order='sequence, id')
+            '|', ('company_id', '=', False), ('company_id', '=', empresa.id),
+        ]
+
+    def _tipos_rs(self, emp):
+        return self.env['hr.leave.type'].sudo().search(
+            self._dominio_tipos(emp.company_id), order='sequence, id')
 
     def _saldos_por_tipo(self, emp, tipos, fecha=None):
         """{tipo_id: datos de saldo de Odoo} para los tipos que piden asignacion."""
@@ -301,9 +320,10 @@ class FerbaPermisosPortal(models.AbstractModel):
             ('date_to', '>', desde_utc),
         ], order='date_from')
 
-    def _evaluar(self, emp, vals, tipo):
+    def _evaluar(self, emp, vals, tipo, con_documentos=True):
         """Calcula con una ausencia EN MEMORIA (no se guarda nada) lo que Odoo contaria
-        y lo que impediria crearla."""
+        y lo que impediria crearla. `con_documentos` = False cuando se pide desde un
+        equipo donde no se pueden subir archivos (la tableta)."""
         env = self._entorno(emp)
         nueva = env['hr.leave'].new(dict(vals))
         dias, horas = nueva.number_of_days, nueva.number_of_hours
@@ -350,17 +370,18 @@ class FerbaPermisosPortal(models.AbstractModel):
                     cuenta, formato.fecha_larga(vals['request_date_from']),
                     formato.hora(vals['request_hour_from']), formato.hora(vals['request_hour_to']))
         if tipo.support_document:
-            avisos.append('Puedes subir el documento (foto o PDF).')
+            avisos.append('Puedes subir el documento (foto o PDF).' if con_documentos
+                          else AVISO_SIN_DOCUMENTOS)
         return {'ok': not errores, 'dias': dias, 'horas': horas, 'texto': texto,
                 'saldo_txt': saldo_txt, 'errores': errores, 'avisos': avisos}
 
-    def _calcular(self, emp, datos):
+    def _calcular(self, emp, datos, con_documentos=True):
         try:
             vals, tipo = self._validar(emp, datos)
         except PermisoInvalido as e:
             return {'ok': False, 'texto': '', 'saldo_txt': '', 'errores': [e.args[0]],
                     'avisos': []}
-        return self._evaluar(emp, vals, tipo)
+        return self._evaluar(emp, vals, tipo, con_documentos)
 
     # ------------------------------------------------------------------
     # Escribir

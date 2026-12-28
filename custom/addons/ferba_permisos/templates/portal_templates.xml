@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <!-- Pagina propia (sin el layout del sitio web): se ve igual en una computadora
-         de la oficina y, en la fase 2, dentro de la tableta. Sin consultas aquí:
+         de la oficina y dentro de la tableta del checador. Sin consultas aquí:
          todo llega ya calculado del servicio. -->
     <template id="layout" name="Vacaciones y permisos: base">
         &lt;!DOCTYPE html&gt;
@@ -217,9 +217,11 @@
                     <textarea name="motivo" class="fp-campo" rows="3" maxlength="500"
                               placeholder="Lo lee Recursos Humanos"><t t-out="valores.get('motivo') or ''"/></textarea></label>
 
-                <label class="fp-bloque" data-ver-documento="1"><span class="fp-etiqueta">Documento (opcional): foto o PDF, hasta 3, <t t-out="max_mb"/> MB cada uno</span>
+                <label t-if="con_documentos" class="fp-bloque" data-ver-documento="1"><span class="fp-etiqueta">Documento (opcional): foto o PDF, hasta 3, <t t-out="max_mb"/> MB cada uno</span>
                     <input type="file" name="documentos" class="fp-campo" multiple="multiple"
                            accept="image/jpeg,image/png,image/webp,image/heic,application/pdf"/></label>
+                <!-- En la tableta no hay de donde tomar un archivo: se avisa como entregarlo. -->
+                <p t-else="" class="fp-nota" data-ver-documento="1" t-out="aviso_sin_documentos"/>
 
                 <div class="fp-acciones fp-acciones-pie">
                     <a href="/permisos" class="fp-boton fp-boton-claro">Regresar</a>

@@ -9,6 +9,10 @@ import time
 
 CLAVE = 'ferba_permisos'
 CLAVE_AVISO = 'ferba_permisos_aviso'
+# Esta sesion de Odoo es la de un equipo registrado (la tableta). Sobrevive a la salida
+# del trabajador: asi, cuando su sesion termina, la pagina manda al equipo a /permisos/listo
+# y el equipo cierra la vista (en lugar de mostrar la entrada por nombre).
+CLAVE_EQUIPO = 'ferba_permisos_equipo'
 
 
 class SesionTrabajador:
@@ -20,16 +24,25 @@ class SesionTrabajador:
     def _sesion(self):
         return self._request.session
 
-    def iniciar(self, employee_id, acceso_id, canal, minutos, token_liga=None):
+    def iniciar(self, employee_id, acceso_id, canal, minutos, token_liga=None, equipo_id=None):
         self._sesion[CLAVE] = {
             'emp': int(employee_id),
             'acceso': int(acceso_id),
             'canal': canal,
             'liga': token_liga or None,
+            'equipo': int(equipo_id) if equipo_id else None,
             'vence': time.time() + minutos * 60,
         }
+        if equipo_id:
+            self._sesion[CLAVE_EQUIPO] = int(equipo_id)
+        else:
+            self._sesion.pop(CLAVE_EQUIPO, None)
         # Identificador de sesion nuevo al entrar (evita fijar la sesion de otro).
         self._sesion.should_rotate = True
+
+    def de_equipo(self):
+        """La sesion de Odoo la abrio un equipo registrado (aunque el trabajador ya salio)."""
+        return bool(self._sesion.get(CLAVE_EQUIPO))
 
     def vigente(self, minutos):
         """Datos de la sesion si sigue viva (y la renueva), o None."""
@@ -44,8 +57,7 @@ class SesionTrabajador:
         return datos
 
     def cerrar(self, rotar=False):
-        """Borra la sesion del trabajador. 
-otar cambia ademas el identificador de la
+        """Borra la sesion del trabajador. `rotar` cambia ademas el identificador de la
         sesion: solo cuando la respuesta es una redireccion (si se rota mientras se
         dibuja una pagina, sus formularios llevarian un CSRF que ya no vale)."""
         datos = self._sesion.pop(CLAVE, None)

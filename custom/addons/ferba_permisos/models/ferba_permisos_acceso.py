@@ -111,13 +111,18 @@ class FerbaPermisosAcceso(models.Model):
     # ------------------------------------------------------------------
     @api.model
     def _autenticar(self, employee_id, nip, ip, navegador='', canal='computadora',
-                    token_liga=None, equipo=''):
-        """Valida una entrada con NIP. Devuelve un `Resultado`.
+                    token_liga=None, equipo='', equipo_verificado=False):
+        """Valida una entrada con NIP. Devuelve un `Resultado` (con la fila de la
+        bitacora en `acceso`, entre bien o no).
 
+        Tres puertas:
         - Sin `token_liga`: entrada general, solo desde las redes de la oficina
           (o desde cualquiera si IT la abrio).
         - Con `token_liga`: liga personal; entra desde cualquier red y el empleado
           es el de la liga (se ignora `employee_id`).
+        - Con `equipo_verificado`: un equipo registrado (la tableta del checador)
+          cuya credencial YA verifico quien llama; tampoco depende de la red. Solo se
+          pasa desde el servidor, nunca a partir de algo que mande el navegador.
         """
         cfg = config.leer(self.env)
         Portal = self.env['ferba.permisos.portal']
@@ -138,34 +143,34 @@ class FerbaPermisosAcceso(models.Model):
         if token_liga:
             emp = Portal._por_liga(token_liga)
             if not emp:
-                registrar('liga_invalida')
-                return Resultado(False, 'Esta liga ya no sirve. Pide una nueva a Recursos Humanos.')
+                return Resultado(False, 'Esta liga ya no sirve. Pide una nueva a Recursos Humanos.',
+                                 acceso=registrar('liga_invalida'))
         else:
             try:
                 emp = self.env['hr.employee'].sudo().browse(int(employee_id or 0)).exists()
             except (TypeError, ValueError):
                 emp = self.env['hr.employee']
-            if not Portal._red_permitida(ip, cfg):
-                registrar('fuera_de_red', emp if emp and Portal._es_elegible(emp, cfg) else None)
-                return Resultado(False, 'Esta página solo abre desde la red de la oficina.')
+            if not equipo_verificado and not Portal._red_permitida(ip, cfg):
+                acceso = registrar('fuera_de_red',
+                                   emp if emp and Portal._es_elegible(emp, cfg) else None)
+                return Resultado(False, 'Esta página solo abre desde la red de la oficina.',
+                                 acceso=acceso)
             if not emp or not Portal._es_elegible(emp, cfg):
-                registrar('empleado_invalido')
-                return Resultado(False, MSG_GENERICO)
+                return Resultado(False, MSG_GENERICO, acceso=registrar('empleado_invalido'))
 
         # 2. Alguien probando desde esta computadora
         if self._ip_bloqueada(ip, cfg, ahora):
-            registrar('bloqueado_ip', emp)
             return Resultado(False, 'Demasiados intentos desde esta computadora. Espera %d minutos.'
-                             % cfg.minutos_bloqueo)
+                             % cfg.minutos_bloqueo, emp, registrar('bloqueado_ip', emp))
 
         # 3. La persona
         hasta = self._bloqueado_hasta(emp, ahora)
         if hasta:
-            registrar('bloqueado', emp)
-            return Resultado(False, self._msg_bloqueado(hasta, ahora), emp)
+            return Resultado(False, self._msg_bloqueado(hasta, ahora), emp,
+                             registrar('bloqueado', emp))
         if not emp.pin:
-            registrar('sin_nip', emp)
-            return Resultado(False, 'No tienes NIP. Pídelo a Recursos Humanos.', emp)
+            return Resultado(False, 'No tienes NIP. Pídelo a Recursos Humanos.', emp,
+                             registrar('sin_nip', emp))
 
         # 4. El NIP
         if not hmac.compare_digest(str(emp.pin), str(nip or '').strip()):
@@ -174,11 +179,12 @@ class FerbaPermisosAcceso(models.Model):
                 hasta = ahora + timedelta(minutes=cfg.minutos_bloqueo)
                 acceso = registrar('nip_malo', emp, bloquea=True, bloqueado_hasta=hasta)
                 self._avisar_bloqueo(emp, acceso, fallos, cfg)
-                return Resultado(False, 'NIP incorrecto. ' + self._msg_bloqueado(hasta, ahora), emp)
-            registrar('nip_malo', emp)
+                return Resultado(False, 'NIP incorrecto. ' + self._msg_bloqueado(hasta, ahora),
+                                 emp, acceso)
+            acceso = registrar('nip_malo', emp)
             quedan = cfg.intentos - fallos
             return Resultado(False, 'NIP incorrecto. Te queda%s %d intento%s.' % (
-                '' if quedan == 1 else 'n', quedan, '' if quedan == 1 else 's'), emp)
+                '' if quedan == 1 else 'n', quedan, '' if quedan == 1 else 's'), emp, acceso)
 
         return Resultado(True, '', emp, registrar('entrada', emp))
 

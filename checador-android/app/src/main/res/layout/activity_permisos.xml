@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vacaciones y permisos: la pagina de Odoo en una vista web, bajo la franja del checador
+     con la unica salida que el trabajador necesita: volver al checador. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/raiz"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/riel"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="10dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Vacaciones y permisos"
+            android:textColor="@color/riel_texto"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/volver"
+            android:layout_width="wrap_content"
+            android:layout_height="52dp"
+            android:background="@drawable/boton_riel"
+            android:paddingHorizontal="22dp"
+            android:stateListAnimator="@null"
+            android:text="Volver al checador"
+            android:textAllCaps="false"
+            android:textColor="@color/riel_texto"
+            android:textSize="17sp" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/fondo">
+
+        <WebView
+            android:id="@+id/web"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <TextView
+            android:id="@+id/cargando"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/fondo"
+            android:gravity="center"
+            android:text="Abriendo…"
+            android:textColor="@color/texto_suave"
+            android:textSize="18sp" />
+
+        <LinearLayout
+            android:id="@+id/error"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/fondo"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="32dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="No se pudo abrir la página"
+                android:textColor="@color/texto"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:maxWidth="520dp"
+                android:text="Revisa la conexión y vuelve a intentarlo desde el checador."
+                android:textColor="@color/texto_suave"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/errorVolver"
+                android:layout_width="wrap_content"
+                android:layout_height="56dp"
+                android:layout_marginTop="28dp"
+                android:background="@drawable/boton"
+                android:paddingHorizontal="28dp"
+                android:stateListAnimator="@null"
+                android:text="Volver al checador"
+                android:textAllCaps="false"
+                android:textColor="@color/sobre_color"
+                android:textSize="18sp" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

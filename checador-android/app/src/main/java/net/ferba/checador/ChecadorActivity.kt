@@ -63,6 +63,8 @@ class ChecadorActivity : AppCompatActivity() {
         private const val SYNC_MS = 60_000L
         private const val NIP_OCIOSO_MS = 25_000L
         private const val INSTALAR_TRAS_MS = 120_000L
+        /** Si nadie toca un nombre, el modo "vacaciones y permisos" se apaga solo. */
+        private const val MODO_PERMISOS_MS = 30_000L
         /** Frena fuerte al final: responde de inmediato y se asienta. */
         private val SALIDA_SUAVE = PathInterpolator(0.23f, 1f, 0.32f, 1f)
         private const val TODOS = "Todos los departamentos"
@@ -90,9 +92,21 @@ class ChecadorActivity : AppCompatActivity() {
     private var segundosDoble = 120
     @Volatile private var enLinea = false
 
+    /** Para que se pidio el NIP: marcar asistencia o entrar a vacaciones y permisos. */
+    private enum class Intencion { MARCAR, PERMISOS }
+
     private var actual: Empleado? = null
+    private var intencion = Intencion.MARCAR
     private var nip = ""
-    private var marcando = false
+    /** Esperando al servidor (una marca o la entrada a permisos): no se cierra ni se teclea. */
+    private var ocupado = false
+
+    // Vacaciones y permisos: el boton solo aparece si Odoo lo tiene para esta tableta.
+    @Volatile private var permisosActivo = false
+    private var modoPermisos = false
+    private lateinit var botonPermisos: Button
+    private lateinit var avisoPermisos: TextView
+    private val finModoPermisos = Runnable { salirModoPermisos() }
     private var toques = 0
     private var primerToque = 0L
 
@@ -136,7 +150,7 @@ class ChecadorActivity : AppCompatActivity() {
     private fun actualizarSiNadieMarca() {
         if (!Kiosko.esDuena(this) || !Actualizador.puedeSola(this)) return
         val quieta = android.os.SystemClock.elapsedRealtime() - ultimoToque > INSTALAR_TRAS_MS
-        val libre = !marcando && panelNip.visibility != View.VISIBLE &&
+        val libre = !ocupado && !modoPermisos && panelNip.visibility != View.VISIBLE &&
             panelResultado.visibility != View.VISIBLE
         if (quieta && libre) red.execute { Actualizador.instalar(this) }
     }
@@ -198,10 +212,16 @@ class ChecadorActivity : AppCompatActivity() {
         findViewById<Button>(R.id.nipCancelar).setOnClickListener { cerrarNip() }
         panelResultado.setOnClickListener { reloj.removeCallbacks(volver); mostrarLista() }
         findViewById<TextView>(R.id.titulo).setOnClickListener { toqueDeMantenimiento() }
+        botonPermisos = findViewById(R.id.botonPermisos)
+        avisoPermisos = findViewById(R.id.avisoPermisos)
+        botonPermisos.setOnClickListener {
+            if (modoPermisos) salirModoPermisos() else entrarModoPermisos()
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (panelNip.visibility == View.VISIBLE && !marcando) cerrarNip()
+                if (panelNip.visibility == View.VISIBLE && !ocupado) cerrarNip()
+                else if (modoPermisos) salirModoPermisos()
             }
         })
 
@@ -292,11 +312,13 @@ class ChecadorActivity : AppCompatActivity() {
                     val antes = System.currentTimeMillis()
                     val r = Api.post(this, "/ferba/checador/v1/sync", cuerpo)
                     val despues = System.currentTimeMillis()
+                    var permisos: Boolean? = null
                     if (r.codigo == 200 && r.json != null) {
                         horaServidor(r.json.optString("servidor_utc"))?.let {
                             Config.guardarDesfase(this, it - (antes + despues) / 2)
                         }
                         Actualizador.revisar(this, r.json.optJSONObject("app"))
+                        permisos = estadoPermisos()
                     }
                     val pendientes = Cola.cuenta(this)
                     runOnUiThread {
@@ -304,6 +326,8 @@ class ChecadorActivity : AppCompatActivity() {
                             r.codigo == 401 -> revocada()
                             r.codigo == 200 && r.json != null -> {
                                 enLinea = true
+                                permisos?.let { permisosActivo = it }
+                                pintarPermisos()
                                 Local.limpiar(this)
                                 Config.guardarSync(this, r.json.toString())
                                 aplicar(r.json)
@@ -329,6 +353,7 @@ class ChecadorActivity : AppCompatActivity() {
 
     private fun sinConexion(texto: String) {
         enLinea = false
+        pintarPermisos()
         if (offlinePermitido && todos.any { it.nipV.isNotEmpty() }) {
             val n = Cola.cuenta(this)
             conexion.text = "$texto · las marcas se guardan en la tableta" +
@@ -441,30 +466,50 @@ class ChecadorActivity : AppCompatActivity() {
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(buscar.windowToken, 0)
         buscar.clearFocus()
+        // El nombre tocado ya dice a que va: el modo termina aqui y el NIP lleva la intencion.
+        val paraPermisos = modoPermisos
+        if (paraPermisos) salirModoPermisos()
         // Sin NIP o bloqueada: se dice de una vez, sin pedir un NIP que no va a servir.
         if (!e.tieneNip) {
             resultado(R.color.aviso, "Sin NIP", e.nombre,
-                "Todavía no tienes NIP asignado. Pídelo a Recursos Humanos para poder marcar.")
+                if (paraPermisos) "Todavía no tienes NIP asignado. Pídelo a Recursos Humanos."
+                else "Todavía no tienes NIP asignado. Pídelo a Recursos Humanos para poder marcar.")
             return
         }
-        if (e.bloqueado || Local.bloqueadoHasta(this, e.id) > 0) {
+        // El bloqueo de la tarjeta es del checador. Vacaciones y permisos tiene el suyo,
+        // en el servidor: alli se decide.
+        if (!paraPermisos && (e.bloqueado || Local.bloqueadoHasta(this, e.id) > 0)) {
             resultado(R.color.error, "Tarjeta bloqueada", e.nombre,
                 "Demasiados NIP incorrectos. Espera unos minutos o avisa a Recursos Humanos.")
             return
         }
         actual = e
+        intencion = if (paraPermisos) Intencion.PERMISOS else Intencion.MARCAR
         nip = ""
         pintarNip()
         nipError.text = ""
         findViewById<TextView>(R.id.nipNombre).text = e.nombre
         val accion = findViewById<TextView>(R.id.nipAccion)
-        accion.text = if (e.dentro) "Registrar salida" else "Registrar entrada"
-        accion.setTextColor(getColor(if (e.dentro) R.color.salida else R.color.entrada))
+        when {
+            paraPermisos -> {
+                accion.text = "Vacaciones y permisos"
+                accion.setTextColor(getColor(R.color.acento))
+            }
+            e.dentro -> {
+                accion.text = "Registrar salida"
+                accion.setTextColor(getColor(R.color.salida))
+            }
+            else -> {
+                accion.text = "Registrar entrada"
+                accion.setTextColor(getColor(R.color.entrada))
+            }
+        }
         val foto = findViewById<ImageView>(R.id.nipFoto)
         foto.clipToOutline = true
         Fotos.poner(foto, e.id, e.fotoV, e.nombre)
 
-        val conCamara = exigeFoto && ContextCompat.checkSelfPermission(
+        // La foto es de la marca de asistencia; para entrar a permisos no se toma.
+        val conCamara = !paraPermisos && exigeFoto && ContextCompat.checkSelfPermission(
             this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         findViewById<View>(R.id.camaraCaja).visibility = if (conCamara) View.VISIBLE else View.GONE
         findViewById<View>(R.id.camaraNota).visibility = if (conCamara) View.VISIBLE else View.GONE
@@ -475,12 +520,13 @@ class ChecadorActivity : AppCompatActivity() {
     }
 
     private fun cerrarNip() {
-        if (marcando) return
+        if (ocupado) return
         reloj.removeCallbacks(nipOcioso)
         camara.cerrar()
         panelNip.animate().cancel()
         panelNip.visibility = View.GONE
         actual = null
+        intencion = Intencion.MARCAR
         nip = ""
     }
 
@@ -489,13 +535,16 @@ class ChecadorActivity : AppCompatActivity() {
     }
 
     private fun pulsar(tecla: String) {
-        if (marcando) return
+        if (ocupado) return
         reloj.removeCallbacks(nipOcioso)
         reloj.postDelayed(nipOcioso, NIP_OCIOSO_MS)
         nipError.text = ""
         when (tecla) {
             "borrar" -> if (nip.isNotEmpty()) nip = nip.dropLast(1)
-            "ok" -> { marcar(); return }
+            "ok" -> {
+                if (intencion == Intencion.PERMISOS) pedirPermisos() else marcar()
+                return
+            }
             else -> if (nip.length < 8) nip += tecla
         }
         pintarNip()
@@ -510,7 +559,7 @@ class ChecadorActivity : AppCompatActivity() {
             nipError.text = "Escribe tu NIP."
             return
         }
-        marcando = true
+        ocupado = true
         reloj.removeCallbacks(nipOcioso)
         espera.visibility = View.VISIBLE
         val tecleado = nip
@@ -545,7 +594,7 @@ class ChecadorActivity : AppCompatActivity() {
             }
             val resp = r
             runOnUiThread {
-                marcando = false
+                ocupado = false
                 espera.visibility = View.GONE
                 resolver(e, resp)
             }
@@ -705,6 +754,123 @@ class ChecadorActivity : AppCompatActivity() {
     private fun formatoHoras(h: Double): String {
         val minutos = Math.round(h * 60).toInt()
         return "${minutos / 60} h ${"%02d".format(minutos % 60)} min"
+    }
+
+    // ------------------------------------------------------------------
+    // Vacaciones y permisos: el boton abre un modo en el que tocar un nombre pide el
+    // NIP para entrar a la pagina de Odoo (/permisos), no para marcar. El servidor
+    // valida el NIP con sus propias reglas y entrega una entrada de un solo uso.
+    // ------------------------------------------------------------------
+
+    /** Si Odoo tiene vacaciones y permisos para esta tableta (hilo de fondo).
+     *  null = no se supo (se conserva lo anterior). */
+    private fun estadoPermisos(): Boolean? = try {
+        val r = Api.post(this, "/ferba/checador/v1/permisos/estado", JSONObject())
+        when {
+            r.codigo == 200 && r.json != null -> r.json.optBoolean("activo", false)
+            r.codigo == 404 -> false   // Odoo sin el modulo que lo conecta
+            else -> null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun pintarPermisos() {
+        val ver = permisosActivo && enLinea
+        botonPermisos.visibility = if (ver) View.VISIBLE else View.GONE
+        if (!ver && modoPermisos) salirModoPermisos()
+    }
+
+    private fun entrarModoPermisos() {
+        modoPermisos = true
+        botonPermisos.text = "Cancelar"
+        avisoPermisos.visibility = View.VISIBLE
+        reloj.removeCallbacks(finModoPermisos)
+        reloj.postDelayed(finModoPermisos, MODO_PERMISOS_MS)
+    }
+
+    private fun salirModoPermisos() {
+        modoPermisos = false
+        reloj.removeCallbacks(finModoPermisos)
+        botonPermisos.text = "Vacaciones y permisos"
+        avisoPermisos.visibility = View.GONE
+    }
+
+    private fun pedirPermisos() {
+        val e = actual ?: return
+        if (nip.isEmpty()) {
+            nipError.text = "Escribe tu NIP."
+            return
+        }
+        if (!enLinea) {
+            cerrarNip()
+            resultado(R.color.error, "Sin conexión", e.nombre,
+                "Para pedir vacaciones o un permiso la tableta necesita internet.")
+            return
+        }
+        ocupado = true
+        reloj.removeCallbacks(nipOcioso)
+        espera.visibility = View.VISIBLE
+        val cuerpo = JSONObject().put("empleado", e.id).put("nip", nip)
+        red.execute {
+            // Un solo intento: repetirlo contaria dos veces un NIP equivocado.
+            val r = try {
+                Api.post(this, "/ferba/checador/v1/permisos/ticket", cuerpo, conectarMs = 6000)
+            } catch (ex: Exception) {
+                null
+            }
+            runOnUiThread {
+                ocupado = false
+                espera.visibility = View.GONE
+                resolverPermisos(e, r)
+            }
+        }
+    }
+
+    private fun resolverPermisos(e: Empleado, r: Api.Respuesta?) {
+        val j = r?.json
+        when {
+            r == null -> {
+                cerrarNip()
+                resultado(R.color.error, "Sin conexión", e.nombre,
+                    "No se pudo abrir vacaciones y permisos. Intenta de nuevo.")
+            }
+            r.codigo == 401 -> {
+                cerrarNip()
+                revocada()
+            }
+            r.codigo == 404 -> {
+                permisosActivo = false
+                pintarPermisos()
+                cerrarNip()
+                resultado(R.color.aviso, "No disponible", e.nombre,
+                    "Vacaciones y permisos todavía no está disponible en esta tableta.")
+            }
+            r.codigo != 200 || j == null -> {
+                cerrarNip()
+                resultado(R.color.error, "No se pudo entrar", e.nombre,
+                    "El servidor respondió ${r.codigo}.")
+            }
+            j.optBoolean("ok") -> {
+                cerrarNip()
+                startActivity(Intent(this, PermisosActivity::class.java)
+                    .putExtra(PermisosActivity.EXTRA_URL, j.optString("url"))
+                    .putExtra(PermisosActivity.EXTRA_MINUTOS, j.optInt("minutos", 3)))
+            }
+            // NIP equivocado con intentos de sobra: se vuelve a teclear aqui mismo.
+            j.optBoolean("reintentar") -> {
+                nip = ""
+                pintarNip()
+                nipError.text = j.optString("mensaje", "NIP incorrecto.")
+                sacudir(nipError)
+                reloj.postDelayed(nipOcioso, NIP_OCIOSO_MS)
+            }
+            else -> {
+                cerrarNip()
+                resultado(R.color.error, "No se pudo entrar", e.nombre,
+                    j.optString("mensaje", "Avisa a Recursos Humanos."))
+            }
+        }
     }
 
     // ------------------------------------------------------------------

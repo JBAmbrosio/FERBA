@@ -1,6 +1,6 @@
 {
     'name': 'FERBA - Vacaciones y permisos con NIP',
-    'version': '19.0.1.0.2',
+    'version': '19.0.1.1.0',
     'summary': 'El trabajador pide vacaciones y permisos con su NIP desde una liga de '
                'Odoo, sin usuario; Recursos Humanos aprueba en Ausencias.',
     'description': """
@@ -15,7 +15,8 @@ disponibles, sus solicitudes y la respuesta de Recursos Humanos.
   Recursos Humanos aprueba o rechaza en Ausencias, como siempre.
 - Recursos Humanos decide que tipos se piden así (casilla en el tipo de ausencia).
 - Entrada general solo desde la red de la oficina; liga personal por trabajador
-  para pedir desde fuera (lleva también el NIP).
+  para pedir desde fuera (lleva también el NIP). Un equipo registrado (la tableta
+  del checador, con ferba_permisos_checador) entra con su propia credencial.
 - NIP equivocado varias veces: se bloquea ese trabajador unos minutos y se avisa.
 - La sesion se cierra sola sin actividad. Cada intento queda en una bitácora.
 """,

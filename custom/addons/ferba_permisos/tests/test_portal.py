@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
+from unittest.mock import patch
+
 from freezegun import freeze_time
 
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
-from ..models.ferba_permisos_portal import PermisoInvalido, tipo_archivo
+from ..models.ferba_permisos_portal import AVISO_SIN_DOCUMENTOS, PermisoInvalido, tipo_archivo
 from .comun import HOY, ComunPermisos
 
 PDF = b'%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'
@@ -219,6 +221,25 @@ class TestPortal(ComunPermisos):
         self.assertFalse(self.Portal._puerta_vigente(self.emp, token, fuera), 'RH cambio la liga')
         self.emp.ferba_permisos_token = False
         self.assertFalse(self.Portal._puerta_vigente(self.emp, token, dentro), 'RH quito la liga')
+
+    def test_puerta_de_un_equipo_registrado(self):
+        dentro, fuera = '10.20.30.40', '200.1.1.1'
+        # Un equipo que nadie reconoce cierra la sesion, aunque la peticion venga de la oficina.
+        self.assertFalse(self.Portal._puerta_vigente(self.emp, None, dentro, equipo_id=999999))
+        with patch.object(type(self.Portal), '_equipo_vigente', return_value='Tableta entrada'):
+            self.assertTrue(self.Portal._puerta_vigente(self.emp, None, fuera, equipo_id=7),
+                            'el equipo autorizado no depende de la red')
+        with patch.object(type(self.Portal), '_equipo_vigente', return_value=''):
+            self.assertFalse(self.Portal._puerta_vigente(self.emp, None, dentro, equipo_id=7),
+                             'equipo revocado')
+
+    def test_en_la_tableta_no_se_ofrece_subir_documentos(self):
+        datos = {'tipo': str(self.tipo_permiso.id), 'desde': '2027-01-19', 'hasta': '2027-01-19'}
+        self.assertIn('Puedes subir el documento (foto o PDF).',
+                      self.Portal._calcular(self.emp, datos)['avisos'])
+        avisos = self.Portal._calcular(self.emp, datos, con_documentos=False)['avisos']
+        self.assertIn(AVISO_SIN_DOCUMENTOS, avisos)
+        self.assertNotIn('Puedes subir el documento (foto o PDF).', avisos)
 
     # ------------------------------------------------------------ buscar
     def test_buscar(self):
