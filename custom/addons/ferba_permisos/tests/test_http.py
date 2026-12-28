@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from odoo.tests import HttpCase, new_test_user, tagged
 
 from ..models import config
+from .comun import calendario_lunes_a_viernes
 
 NIP = '5937'
 PDF = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF'
@@ -27,7 +28,8 @@ class TestHttp(HttpCase):
         super().setUpClass()
         rh = new_test_user(cls.env, login='rh_http', groups='base.group_user,hr_holidays.group_hr_holidays_manager')
         cls.emp = cls.env['hr.employee'].create({
-            'name': 'Lucia Http Prueba', 'pin': NIP, 'tz': 'America/Mexico_City'})
+            'name': 'Lucia Http Prueba', 'pin': NIP, 'tz': 'America/Mexico_City',
+            'resource_calendar_id': calendario_lunes_a_viernes(cls.env, cls.env.company).id})
         cls.tipo = cls.env['hr.leave.type'].create({
             'name': 'Permiso HTTP', 'request_unit': 'day', 'requires_allocation': False,
             'leave_validation_type': 'hr', 'responsible_ids': [(6, 0, rh.ids)],

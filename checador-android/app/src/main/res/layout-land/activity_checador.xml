@@ -72,6 +72,20 @@
                 android:textColor="@color/riel_suave"
                 android:textSize="17sp" />
 
+            <!-- Solo aparece si Odoo tiene vacaciones y permisos para esta tableta. -->
+            <Button
+                android:id="@+id/botonPermisos"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/boton_riel"
+                android:stateListAnimator="@null"
+                android:text="Vacaciones y permisos"
+                android:textAllCaps="false"
+                android:textColor="@color/riel_texto"
+                android:textSize="18sp"
+                android:visibility="gone" />
+
             <View
                 android:layout_width="0dp"
                 android:layout_height="0dp"
@@ -92,6 +106,20 @@
             android:orientation="vertical"
             android:paddingHorizontal="24dp"
             android:paddingTop="24dp">
+
+            <TextView
+                android:id="@+id/avisoPermisos"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/aviso_permisos"
+                android:paddingHorizontal="20dp"
+                android:paddingVertical="16dp"
+                android:text="Toca tu nombre para pedir vacaciones o un permiso"
+                android:textColor="@color/sobre_color"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
             <include layout="@layout/bloque_buscar" />
 

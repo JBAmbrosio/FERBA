@@ -142,6 +142,38 @@ class TestAcceso(ComunPermisos):
         emp_rh.action_ferba_permisos_quitar_liga()
         self.assertFalse(self.emp.sudo().ferba_permisos_token)
 
+    # ---------------------------------------------------- equipo registrado
+    def test_equipo_verificado_entra_sin_depender_de_la_red(self):
+        r = self.Acceso._autenticar(self.emp.id, NIP, ip=IP_FUERA, navegador='FerbaChecador/1.2.0',
+                                    canal='tableta', equipo='Tableta entrada',
+                                    equipo_verificado=True)
+        self.assertTrue(r.ok)
+        self.assertEqual((r.acceso.canal, r.acceso.equipo, r.acceso.liga_personal),
+                         ('tableta', 'Tableta entrada', False))
+        # Sin la verificacion del equipo, la misma IP de fuera no entra.
+        r = self.Acceso._autenticar(self.emp.id, NIP, ip=IP_FUERA, canal='tableta',
+                                    equipo='Tableta entrada')
+        self.assertFalse(r.ok)
+        self.assertEqual(r.acceso.resultado, 'fuera_de_red')
+
+    def test_equipo_verificado_sigue_las_demas_reglas(self):
+        r = self.Acceso._autenticar(self.emp_sin_nip.id, '', ip=IP_FUERA, canal='tableta',
+                                    equipo_verificado=True)
+        self.assertEqual((r.ok, r.mensaje, r.acceso.resultado),
+                         (False, 'Revisa tu nombre y tu NIP.', 'empleado_invalido'))
+        for _ in range(5):
+            r = self.Acceso._autenticar(self.emp.id, '0', ip=IP_FUERA, canal='tableta',
+                                        equipo_verificado=True)
+        self.assertTrue(r.acceso.bloquea, 'el bloqueo por NIP malo rige igual en la tableta')
+        r = self.Acceso._autenticar(self.emp.id, NIP, ip=IP_FUERA, canal='tableta',
+                                    equipo_verificado=True)
+        self.assertEqual((r.ok, r.acceso.resultado), (False, 'bloqueado'))
+
+    def test_los_rechazos_traen_su_fila_de_la_bitacora(self):
+        r = self.entrar(nip='0000')
+        self.assertEqual((r.acceso.resultado, r.acceso.bloquea), ('nip_malo', False))
+        self.assertEqual(r.acceso, self.ultimo())
+
     def test_solo_rh_maneja_ligas_y_bloqueos(self):
         emp = self.emp.with_user(self.oficinista)
         for accion in ('action_ferba_permisos_generar_liga', 'action_ferba_permisos_quitar_liga',

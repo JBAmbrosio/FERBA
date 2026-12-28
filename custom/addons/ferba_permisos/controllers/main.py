@@ -12,7 +12,8 @@ from odoo import http
 from odoo.http import request
 
 from ..models import config
-from ..models.ferba_permisos_portal import MAX_BYTES_ARCHIVO, PermisoInvalido
+from ..models.ferba_permisos_portal import (
+    AVISO_SIN_DOCUMENTOS, MAX_BYTES_ARCHIVO, PermisoInvalido)
 from .sesion import SesionTrabajador
 
 
@@ -70,14 +71,16 @@ class FerbaPermisos(http.Controller):
         """(empleado, datos de sesion) del trabajador con sesion viva, o (vacio, None).
 
         La sesion se cierra si la persona ya no puede entrar o si la puerta por la que
-        entro (su liga, o la red de la oficina) ya no esta abierta para esta peticion.
+        entro (su liga, la red de la oficina o un equipo registrado) ya no esta abierta
+        para esta peticion.
         """
         datos = self._sesion().vigente(cfg.minutos_sesion)
         if not datos:
             return request.env['hr.employee'], None
         portal = self._portal()
         emp = portal._empleado_vigente(datos['emp'], cfg)
-        if emp and not portal._puerta_vigente(emp, datos.get('liga'), self._ip(), cfg):
+        if emp and not portal._puerta_vigente(emp, datos.get('liga'), self._ip(), cfg,
+                                              equipo_id=datos.get('equipo')):
             emp = emp.browse()
         if not emp:
             self._sesion().cerrar()
@@ -133,6 +136,10 @@ class FerbaPermisos(http.Controller):
         emp, _datos = self._empleado(cfg)
         if emp:
             return self._pagina_inicio(emp, cfg)
+        if self._sesion().de_equipo():
+            # En la tableta, una sesion que termino (salio, vencio o revocaron el equipo)
+            # regresa al checador; ahi no se entra por nombre.
+            return self._redirigir('/permisos/listo')
         if not self._portal()._red_permitida(self._ip(), cfg):
             return self._render('ferba_permisos.pagina_fuera_de_red', {}, cfg, status=403)
         return self._pagina_entrar(cfg)
@@ -183,6 +190,8 @@ class FerbaPermisos(http.Controller):
     @http.route('/permisos/salir', type='http', methods=['POST'], **RUTA)
     def salir(self, motivo=None, **kw):
         datos = self._sesion().cerrar(rotar=True)
+        if self._sesion().de_equipo():
+            return self._redirigir('/permisos/listo')
         if motivo == 'inactividad':
             self._sesion().avisar('info', 'Se cerró tu sesión porque no se usó en un rato.')
         else:
@@ -191,18 +200,30 @@ class FerbaPermisos(http.Controller):
             return self._redirigir('/permisos/l/%s' % datos['liga'])
         return self._redirigir('/permisos')
 
+    @http.route('/permisos/listo', type='http', methods=['GET'], **RUTA)
+    def listo(self, **kw):
+        """Fin de una sesion abierta desde un equipo registrado: el equipo, al ver esta
+        direccion, cierra la vista y vuelve a lo suyo (el checador)."""
+        return self._render('ferba_permisos.pagina_mensaje', {
+            'titulo': 'Listo', 'texto': 'Ya puedes volver al checador.'})
+
     # ------------------------------------------------------------------
     # Pedir, calcular, cancelar
     # ------------------------------------------------------------------
+    @staticmethod
+    def _con_documentos(datos):
+        """En un equipo registrado (la tableta) no se suben archivos."""
+        return not (datos or {}).get('equipo')
+
     @http.route('/permisos/nueva', type='http', methods=['GET'], **RUTA)
     def nueva(self, **kw):
         cfg = self._cfg()
-        emp, _datos = self._empleado(cfg)
+        emp, datos = self._empleado(cfg)
         if not emp:
             return self._redirigir('/permisos')
-        return self._formulario(emp, cfg, {})
+        return self._formulario(emp, cfg, {}, datos)
 
-    def _formulario(self, emp, cfg, valores, error=None, status=200):
+    def _formulario(self, emp, cfg, valores, datos, error=None, status=200):
         portal = self._portal()
         return self._render('ferba_permisos.pagina_nueva', {
             'empleado': emp,
@@ -212,15 +233,25 @@ class FerbaPermisos(http.Controller):
             'tipo_elegido': int(valores['tipo']) if (valores.get('tipo') or '').isdigit() else 0,
             'error': error,
             'max_mb': MAX_BYTES_ARCHIVO // (1024 * 1024),
+            'con_documentos': self._con_documentos(datos),
+            'aviso_sin_documentos': AVISO_SIN_DOCUMENTOS,
         }, cfg, status=status)
 
     @http.route('/permisos/calcular', type='http', methods=['POST'], **RUTA)
     def calcular(self, **kw):
         cfg = self._cfg()
-        emp, _datos = self._empleado(cfg)
+        emp, datos = self._empleado(cfg)
         if not emp:
             return self._json({'ok': False, 'sesion': False}, status=401)
-        return self._json(dict(self._portal()._calcular(emp, kw), sesion=True))
+        return self._json(dict(
+            self._portal()._calcular(emp, kw, con_documentos=self._con_documentos(datos)),
+            sesion=True))
+
+    def _detalle_origen(self, datos):
+        """Desde donde se pidio: la tableta por su nombre; si no, IP y navegador."""
+        if datos.get('equipo'):
+            return self._portal()._equipo_vigente(datos['equipo'])
+        return 'IP %s · %s' % (self._ip(), self._navegador())
 
     @http.route('/permisos/nueva', type='http', methods=['POST'], **RUTA)
     def crear(self, **kw):
@@ -230,15 +261,16 @@ class FerbaPermisos(http.Controller):
             self._sesion().avisar('error', 'Se cerró tu sesión; vuelve a entrar y pídelo otra vez.')
             return self._redirigir('/permisos')
         archivos = [(f.filename, f.read(MAX_BYTES_ARCHIVO + 1))
-                    for f in request.httprequest.files.getlist('documentos') if f and f.filename]
+                    for f in request.httprequest.files.getlist('documentos') if f and f.filename
+                    ] if self._con_documentos(datos) else []
         acceso = request.env['ferba.permisos.acceso'].sudo().browse(datos.get('acceso') or []).exists()
         try:
             self._portal()._crear(
                 emp, kw, archivos, origen=datos.get('canal') or CANAL,
-                detalle='IP %s · %s' % (self._ip(), self._navegador()), acceso=acceso)
+                detalle=self._detalle_origen(datos), acceso=acceso)
         except PermisoInvalido as e:
             valores = {k: v for k, v in kw.items() if isinstance(v, str)}
-            return self._formulario(emp, cfg, valores, error=e.args[0], status=422)
+            return self._formulario(emp, cfg, valores, datos, error=e.args[0], status=422)
         self._sesion().avisar('ok', 'Listo: tu solicitud se mandó a Recursos Humanos. Aquí '
                                     'mismo verás si la aprueban.')
         return self._redirigir('/permisos')

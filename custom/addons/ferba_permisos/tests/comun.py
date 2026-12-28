@@ -14,6 +14,26 @@ IP_OFICINA = '10.20.30.40'
 IP_FUERA = '200.1.2.3'
 
 
+def calendario_lunes_a_viernes(env, empresa):
+    """Horario propio de las pruebas.
+
+    No se usa el de la empresa: el de produccion ("Standard 40 hours/week") trae el sabado,
+    y con el las pruebas dependerian de la base en la que corren.
+    """
+    return env['resource.calendar'].create({
+        'name': 'Lunes a viernes 9 a 18 (pruebas)',
+        'company_id': empresa.id,
+        'tz': 'America/Mexico_City',
+        'hours_per_day': 8.0,
+        'attendance_ids': [
+            (0, 0, {'name': 'd%s %s' % (dia, parte), 'dayofweek': str(dia),
+                    'hour_from': desde, 'hour_to': hasta, 'day_period': parte})
+            for dia in range(5)
+            for desde, hasta, parte in ((9, 13, 'morning'), (14, 18, 'afternoon'))
+        ],
+    })
+
+
 class ComunPermisos(TransactionCase):
 
     @classmethod
@@ -25,18 +45,7 @@ class ComunPermisos(TransactionCase):
             groups='base.group_user,hr_holidays.group_hr_holidays_manager')
         cls.oficinista = new_test_user(cls.env, login='oficinista_permisos',
                                        groups='base.group_user,hr.group_hr_user')
-        calendario = cls.env['resource.calendar'].create({
-            'name': 'Lunes a viernes 9 a 18 (pruebas)',
-            'company_id': cls.empresa.id,
-            'tz': 'America/Mexico_City',
-            'hours_per_day': 8.0,
-            'attendance_ids': [
-                (0, 0, {'name': 'd%s %s' % (dia, parte), 'dayofweek': str(dia),
-                        'hour_from': desde, 'hour_to': hasta, 'day_period': parte})
-                for dia in range(5)
-                for desde, hasta, parte in ((9, 13, 'morning'), (14, 18, 'afternoon'))
-            ],
-        })
+        calendario = calendario_lunes_a_viernes(cls.env, cls.empresa)
         cls.calendario = calendario
         Empleado = cls.env['hr.employee']
         cls.emp = Empleado.create({
@@ -51,6 +60,9 @@ class ComunPermisos(TransactionCase):
             'resource_calendar_id': calendario.id})
 
         Tipo = cls.env['hr.leave.type']
+        # La base puede traer tipos ya marcados (en produccion, VACACIONES y Permiso con goce,
+        # sin empresa): las pruebas cuentan solo los suyos.
+        Tipo.search([('ferba_autoservicio', '=', True)]).write({'ferba_autoservicio': False})
         comun = {'company_id': cls.empresa.id, 'leave_validation_type': 'hr',
                  'responsible_ids': [(6, 0, cls.rh.ids)], 'ferba_autoservicio': True}
         cls.tipo_vac = Tipo.create(dict(comun, name='VACACIONES PRUEBA', request_unit='day',

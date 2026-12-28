@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from odoo.tests.common import BaseCase
 
-from ..controllers.sesion import CLAVE, SesionTrabajador
+from ..controllers.sesion import CLAVE, CLAVE_EQUIPO, SesionTrabajador
 
 
 class _SesionFalsa(dict):
@@ -31,7 +31,18 @@ class TestSesion(BaseCase):
         self.assertTrue(self.peticion.session.should_rotate)
         self.assertEqual(self.peticion.session[CLAVE],
                          {'emp': 7, 'acceso': 99, 'canal': 'computadora', 'liga': 'abc',
-                          'vence': 1180.0})
+                          'equipo': None, 'vence': 1180.0})
+        self.assertFalse(self.sesion.de_equipo())
+
+    def test_la_marca_de_equipo_sobrevive_a_la_salida(self):
+        self.sesion.iniciar(7, 99, 'tableta', 3, equipo_id=5)
+        self.assertEqual(self.peticion.session[CLAVE]['equipo'], 5)
+        self.sesion.cerrar(rotar=True)
+        self.assertTrue(self.sesion.de_equipo(), 'el equipo sabe que debe cerrar la vista')
+        # Una entrada normal en la misma sesion de Odoo quita la marca.
+        self.sesion.iniciar(8, 100, 'computadora', 3)
+        self.assertNotIn(CLAVE_EQUIPO, self.peticion.session)
+        self.assertFalse(self.sesion.de_equipo())
 
     def test_vence_por_inactividad_y_se_renueva_con_uso(self):
         with patch(RELOJ, return_value=1000.0):
