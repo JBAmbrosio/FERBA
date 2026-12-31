@@ -416,6 +416,7 @@
                             <span><i class="fr-c fr-c-falta">F</i> falta</span>
                             <span><i class="fr-c fr-c-just">J</i> justificada</span>
                             <span><i class="fr-c fr-c-just">P</i> permiso</span>
+                            <span><i class="fr-c fr-c-singoce">SG</i> sin goce de sueldo (no se paga)</span>
                             <span><i class="fr-c fr-c-pend">!</i> por revisar</span>
                             <span t-if="s.consulta"><i class="fr-c fr-c-aus">–</i> no checó</span>
                             <span><i class="fr-c fr-c-corta">6:10</i> jornada corta</span>

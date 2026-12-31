@@ -12,7 +12,7 @@
                   decoration-danger="estado == 'ausente'"
                   decoration-warning="estado in ('incompleto', 'corta')"
                   decoration-success="estado == 'presente'"
-                  decoration-muted="estado in ('descanso', 'festivo', 'permiso')">
+                  decoration-muted="estado in ('descanso', 'festivo', 'permiso', 'sin_goce')">
                 <field name="fecha"/>
                 <field name="employee_id"/>
                 <field name="department_id" optional="show"/>
@@ -20,7 +20,7 @@
                        decoration-danger="estado == 'ausente'"
                        decoration-warning="estado in ('incompleto', 'corta')"
                        decoration-success="estado == 'presente'"
-                       decoration-info="estado == 'permiso'"/>
+                       decoration-info="estado in ('permiso', 'sin_goce')"/>
                 <field name="horas_esperadas" widget="float_time" sum="Esperadas"/>
                 <field name="horas_checadas" widget="float_time" optional="show" sum="Checadas"/>
                 <field name="horas_antes" widget="float_time" optional="show" sum="Antes de su hora"/>
@@ -54,6 +54,8 @@
                         domain="[('estado', '=', 'presente')]"/>
                 <filter name="permiso" string="Permiso"
                         domain="[('estado', '=', 'permiso')]"/>
+                <filter name="sin_goce" string="Sin goce de sueldo"
+                        domain="[('estado', '=', 'sin_goce')]"/>
                 <filter name="antes" string="Llegó antes de su hora"
                         domain="[('horas_antes', '>', 0)]"/>
                 <separator/>

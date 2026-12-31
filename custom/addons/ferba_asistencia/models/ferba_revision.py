@@ -459,6 +459,9 @@ class FerbaAsistenciaRevision(models.AbstractModel):
                                    'title': '%s (clic para quitarla)' % (r.revision_nota or 'Justificada')})
                 elif r.estado == 'permiso':
                     celdas.append({'txt': 'P', 'cls': 'just'})
+                elif r.estado == 'sin_goce':
+                    celdas.append({'txt': 'SG', 'cls': 'singoce',
+                                   'title': 'Permiso sin goce de sueldo (no se paga)'})
                 elif r.estado in ('descanso', 'festivo') and not horas:
                     celdas.append({'txt': '·', 'cls': 'off'})
                 elif r.estado == 'ausente':

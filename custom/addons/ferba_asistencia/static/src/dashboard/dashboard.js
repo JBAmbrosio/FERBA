@@ -10,6 +10,7 @@ const ESTADOS = {
     incompleto: { label: "Incompleto", color: "#f97316" },
     ausente: { label: "Ausente", color: "#dc2626" },
     permiso: { label: "Permiso", color: "#0ea5e9" },
+    sin_goce: { label: "Sin goce de sueldo", color: "#6d28d9" },
     festivo: { label: "Festivo", color: "#8b5cf6" },
     descanso: { label: "Descanso", color: "#94a3b8" },
 };

@@ -20,6 +20,7 @@ VERDE = '#E8F5E9'
 AMBAR = '#FFF4D6'
 ROJO = '#FDE2E1'
 AZUL = '#E3F0FB'
+LILA = '#EDE7F6'
 GRIS = '#F2F2F2'
 ENCABEZADO = '#DDE3EA'
 
@@ -27,6 +28,7 @@ LEYENDA = [
     ('F', 'falta', ROJO),
     ('J', 'justificada', AZUL),
     ('P', 'permiso', AZUL),
+    ('SG', 'permiso sin goce de sueldo (no se paga)', LILA),
     ('!', 'por revisar', AMBAR),
     ('–', 'no checó', GRIS),
     ('6:10', 'jornada corta (fondo ámbar)', AMBAR),
@@ -76,6 +78,7 @@ def construir_xlsx(d):
         'corta': fmt(border=1, num_format='[h]:mm', align='center', bg_color=AMBAR),
         'falta': fmt(border=1, align='center', bold=True, bg_color=ROJO),
         'just': fmt(border=1, align='center', bold=True, bg_color=AZUL),
+        'singoce': fmt(border=1, align='center', bold=True, bg_color=LILA),
         'pend': fmt(border=1, align='center', bold=True, bg_color=AMBAR),
         'aus': fmt(border=1, align='center', bg_color=GRIS),
         'off': fmt(border=1, align='center', font_color='#888888', bg_color=GRIS),
@@ -89,7 +92,7 @@ def construir_xlsx(d):
     ws.set_paper(9)  # A4
     ws.fit_to_pages(1, 0)
     ws.set_column(0, 0, 38)
-    ws.set_column(1, 8, 11)
+    ws.set_column(1, 9, 11)
     ws.write(0, 0, d['empresa'], f_emp)
     ws.write(1, 0, 'Cierre de asistencia', f_tit)
     ws.write(2, 0, d['periodo'], f_sub)
@@ -104,31 +107,37 @@ def construir_xlsx(d):
     ws.write(5, 6, 'Cumplimiento:', f_neg)
     ws.write_number(5, 7, (r['cumplimiento'] or 0.0) / 100.0, f_pct)
 
+    dias_cols = ['laborables', 'trabajados', 'ausentes', 'incompletos', 'permisos', 'sin_goce']
+    horas_cols = ['h_trab', 'h_esp', 'extra']
     cols = ['Empleado', 'Laborables', 'Trabajados', 'Ausencias', 'Incompletos', 'Permisos',
-            'H. trab.', 'H. esp.', 'Extra', 'Antes de su hora (no cuenta)']
+            'Sin goce', 'H. trab.', 'H. esp.', 'Extra', 'Antes de su hora (no cuenta)']
+    col_antes = len(cols) - 1
     fila0 = 7
     ws.set_row(fila0, 28)
-    ws.set_column(9, 9, 14)
+    ws.set_column(col_antes, col_antes, 14)
     for c, t in enumerate(cols):
         ws.write(fila0, c, t, f_head_izq if c == 0 else f_head)
     fila = fila0 + 1
     for e in d['empleados']:
         ws.write(fila, 0, e['empleado'], f_celda)
-        for c, k in enumerate(['laborables', 'trabajados', 'ausentes', 'incompletos', 'permisos'], 1):
-            ws.write_number(fila, c, e[k], f_ent)
-        for c, k in enumerate(['h_trab', 'h_esp', 'extra'], 6):
+        for c, k in enumerate(dias_cols, 1):
+            ws.write_number(fila, c, e.get(k, 0), f_ent)
+        for c, k in enumerate(horas_cols, 1 + len(dias_cols)):
             ws.write_number(fila, c, round(e[k], 1), f_dec)
         if e.get('h_antes'):
-            ws.write_number(fila, 9, round(e['h_antes'], 1), f_dec)
+            ws.write_number(fila, col_antes, round(e['h_antes'], 1), f_dec)
         else:
-            ws.write_blank(fila, 9, None, f_dec)
+            ws.write_blank(fila, col_antes, None, f_dec)
         fila += 1
     ws.repeat_rows(fila0)
     fila += 1
     ws.write(fila, 0, 'Las horas cuentan desde la hora de entrada de su horario. Lo que checó antes '
                       'de esa hora no cuenta, salvo lo que RH autorizó.', f_nota)
+    fila += 1
+    ws.write(fila, 0, 'Sin goce: días de permiso aprobado sin goce de sueldo. No se pagan y no son falta.',
+             f_nota)
     fila += 2
-    ws.merge_range(fila, 5, fila, 8, 'Revisó y autorizó (RH / Contabilidad)', f_firma)
+    ws.merge_range(fila, 6, fila, 9, 'Revisó y autorizó (RH / Contabilidad)', f_firma)
 
     # ------------------------------------------------------------ Por dia
     ws = wb.add_worksheet('Por día')

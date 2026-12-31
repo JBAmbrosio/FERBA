@@ -17,6 +17,10 @@ hora (antes se iba completa a "Extra"). Lo que checo antes de su hora queda a la
 vista (horas_antes) y RH puede autorizarlo todo o una parte por dia
 (antes_autorizado); regenerar no borra esa decision. Las marcas no se tocan.
 Lo que pasa DESPUES de su hora de salida sigue contando.
+
+PERMISO SIN GOCE (31-dic-2026): el dia que cubre un permiso aprobado cuyo tipo
+esta marcado "Sin goce de sueldo en el corte" sale como sin_goce: no suma horas
+(no se paga) y tampoco es falta. Los demas permisos siguen pagando las esperadas.
 """
 
 from datetime import datetime, time, timedelta
@@ -101,6 +105,7 @@ class FerbaAsistenciaDia(models.Model):
             ('incompleto', 'Incompleto (sin salida)'),
             ('ausente', 'Ausente (no marco)'),
             ('permiso', 'Permiso'),
+            ('sin_goce', 'Sin goce de sueldo'),
             ('festivo', 'Festivo'),
             ('descanso', 'Descanso'),
         ],
@@ -230,7 +235,9 @@ class FerbaAsistenciaDia(models.Model):
                     agg['antes'] += min(max(antes, 0.0), horas)
 
         # --- Permisos aprobados del rango, por (empleado, dia) ---
-        permiso_dia = set()  # (emp_id, date) con permiso aprobado que cubre el dia
+        # (emp_id, date) -> True si el permiso es CON goce. Un tipo marcado "Sin goce
+        # de sueldo en el corte" no suma horas; si el mismo dia hay uno con goce, gana.
+        permiso_dia = {}
         Leave = self.env.get('hr.leave')
         if Leave is not None:
             # sudo: RH puede no tener permisos de Ausencias y entonces las reglas
@@ -245,11 +252,13 @@ class FerbaAsistenciaDia(models.Model):
             ])
             for lv in permisos:
                 emp = lv.employee_id
+                con_goce = not lv.holiday_status_id.ferba_sin_goce
                 ini = pytz.UTC.localize(lv.date_from).astimezone(tz).date()
                 fin = pytz.UTC.localize(lv.date_to).astimezone(tz).date()
                 dd = max(ini, fecha_inicio)
                 while dd <= min(fin, fecha_fin):
-                    permiso_dia.add((emp.id, dd))
+                    clave = (emp.id, dd)
+                    permiso_dia[clave] = permiso_dia.get(clave, False) or con_goce
                     dd += timedelta(days=1)
 
         # --- Horas esperadas por (calendario, dia), cacheadas ---
@@ -301,6 +310,8 @@ class FerbaAsistenciaDia(models.Model):
                 n = agg['n'] if agg else 0
                 abierta = agg['abierta'] if agg else False
                 tiene_permiso = (emp.id, dia) in permiso_dia
+                # Horas que paga el permiso si no checo: las esperadas con goce, 0 sin goce.
+                horas_pagadas = esperadas if permiso_dia.get((emp.id, dia)) else 0.0
                 # Llegar antes solo se descuenta en dia laborable: en descanso o
                 # festivo no hay hora de entrada y todo lo trabajado cuenta.
                 antes = agg['antes'] if (agg and base > 0.0 and esperadas > 0.0) else 0.0
@@ -316,17 +327,17 @@ class FerbaAsistenciaDia(models.Model):
                     estado = 'festivo'
                     permiso_h = 0.0
                 elif tiene_permiso and checadas <= 0.0:
-                    estado = 'permiso'
-                    permiso_h = esperadas
+                    estado = 'permiso' if horas_pagadas else 'sin_goce'
+                    permiso_h = horas_pagadas
                 elif abierta:
                     estado = 'incompleto'
-                    permiso_h = esperadas if tiene_permiso else 0.0
+                    permiso_h = horas_pagadas
                 elif checadas <= 0.0:
                     estado = 'ausente'
                     permiso_h = 0.0
                 elif trabajadas < esperadas * FRACCION_CORTA:
                     estado = 'corta'
-                    permiso_h = esperadas if tiene_permiso else 0.0
+                    permiso_h = horas_pagadas
                 else:
                     estado = 'presente'
                     permiso_h = 0.0

@@ -75,7 +75,7 @@ class FerbaPeriodo(models.Model):
             v = por_emp.setdefault(d.employee_id.id, {
                 'empleado': d.employee_id, 'laborables': 0, 'trabajados': 0,
                 'ausentes': 0, 'incompletos': 0, 'cortas': 0, 'permisos': 0,
-                'h_trab': 0.0, 'h_esp': 0.0, 'h_antes': 0.0})
+                'sin_goce': 0, 'h_trab': 0.0, 'h_esp': 0.0, 'h_antes': 0.0})
             if d.estado not in ('descanso', 'festivo'):
                 v['laborables'] += 1
             if d.estado == 'presente':
@@ -92,6 +92,9 @@ class FerbaPeriodo(models.Model):
                 v['incompletos'] += 1
             elif d.estado == 'permiso':
                 v['permisos'] += 1
+            elif d.estado == 'sin_goce':
+                # Permiso aprobado que no se paga: ni falta ni permiso pagado.
+                v['sin_goce'] += 1
             v['h_trab'] += d.horas_trabajadas or 0.0
             v['h_esp'] += d.horas_esperadas or 0.0
             # Llego antes de su hora y RH no lo autorizo: checo, pero no cuenta.
