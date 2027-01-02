@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- "Sin goce de sueldo en el corte": junto a "Contar como", que es donde se
+         decide como cuenta el tipo. -->
+    <record id="hr_leave_type_form_ferba_asistencia" model="ir.ui.view">
+        <field name="name">hr.leave.type.form.ferba.asistencia</field>
+        <field name="model">hr.leave.type</field>
+        <field name="inherit_id" ref="hr_holidays.edit_holiday_status_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='time_type']" position="after">
+                <field name="ferba_sin_goce"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
